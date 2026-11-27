@@ -86,6 +86,9 @@ pub struct Config {
     /// Strategy per network.
     pub network_profiles: Vec<NetworkProfile>,
     pub stats: Stats,
+    /// Version the updater was about to install; checked on the next start to
+    /// tell the user whether the update really happened.
+    pub pending_update: Option<String>,
 }
 
 impl Default for Config {
@@ -116,6 +119,7 @@ impl Default for Config {
             watchdog_switch: true,
             network_profiles: Vec::new(),
             stats: Stats::default(),
+            pending_update: None,
         }
     }
 }
@@ -144,6 +148,10 @@ impl Config {
         for p in self.network_profiles.iter_mut() {
             p.ssid = p.ssid.trim().to_string();
             p.subnet = p.subnet.trim().to_string();
+        }
+        if let Some(v) = self.pending_update.as_ref() {
+            let v = v.trim().trim_start_matches(['v', 'V']).to_string();
+            self.pending_update = if v.is_empty() { None } else { Some(v) };
         }
     }
 

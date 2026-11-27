@@ -40,6 +40,14 @@ pub struct AppState {
     availability: Mutex<Vec<bool>>,
     network: Mutex<netmon::Network>,
     compact: Mutex<bool>,
+    /// Result of the update that was in progress when the app last closed.
+    update_note: Mutex<Option<UpdateNote>>,
+}
+
+/// Shown once after a restart that followed an update attempt.
+struct UpdateNote {
+    ok: bool,
+    version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,6 +85,9 @@ struct Snapshot {
     network: netmon::Network,
     app_version: String,
     compact: bool,
+    /// Set once, right after an update, so the UI can confirm or reject it.
+    updated_to: Option<String>,
+    update_failed: Option<String>,
 }
 
 fn now_secs() -> u64 {
@@ -152,6 +163,7 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let busy = state.busy.lock().unwrap().clone();
     let conflicts = state.conflicts.lock().unwrap().clone();
     let tg = tgproxy::status(&cfg);
+    let note = state.update_note.lock().unwrap().take();
     Ok(Snapshot {
         config: cfg,
         engine: EngineInfo {
@@ -170,6 +182,11 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
         network: state.network.lock().unwrap().clone(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         compact: *state.compact.lock().unwrap(),
+        updated_to: note.as_ref().filter(|n| n.ok).map(|n| n.version.clone()),
+        update_failed: note
+            .as_ref()
+            .filter(|n| !n.ok)
+            .map(|n| n.version.clone()),
     })
 }
 
@@ -1318,17 +1335,25 @@ async fn app_update_check() -> Result<update::AppRelease, String> {
 }
 
 #[tauri::command]
-async fn app_update_install(app: AppHandle, url: String, name: String) -> Result<String, String> {
+async fn app_update_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    name: String,
+    version: String,
+) -> Result<String, String> {
+    let setup = name.to_ascii_lowercase().ends_with("-setup.exe");
     let path = update::download(&url, &name).await?;
-    if name.to_ascii_lowercase().ends_with("-setup.exe") {
-        update::run_installer(&path, true)?;
-        shutdown(&app).await;
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        app.exit(0);
-    } else {
-        let arg = format!("/select,{}", path.to_string_lossy());
-        let _ = std::process::Command::new("explorer").arg(arg).spawn();
+    {
+        // The next start compares this with its own version and reports the
+        // outcome, because the UI is gone by the time the installer runs.
+        let mut cfg = state.cfg.0.lock().unwrap();
+        cfg.pending_update = Some(version);
+        config::save(&cfg);
     }
+    update::run_update(&path, setup)?;
+    shutdown(&app).await;
+    app.exit(0);
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -1484,8 +1509,18 @@ pub fn selftest() {
 }
 
 pub fn run() {
-    let cfg = config::load();
+    let mut cfg = config::load();
     engine::ensure_user_lists();
+
+    // The previous session closed to install an update: either the version
+    // changed (success) or the installer never ran to completion (failure).
+    let update_note = cfg.pending_update.take().map(|version| {
+        config::save(&cfg);
+        UpdateNote {
+            ok: version == env!("CARGO_PKG_VERSION"),
+            version,
+        }
+    });
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -1514,6 +1549,7 @@ pub fn run() {
             availability: Mutex::new(Vec::new()),
             network: Mutex::new(netmon::Network::default()),
             compact: Mutex::new(false),
+            update_note: Mutex::new(update_note),
         })
         .setup(move |app| {
             let handle = app.handle().clone();

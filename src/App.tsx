@@ -101,10 +101,20 @@ export default function App() {
       const next = await api.snapshot();
       setSnap(next);
       setLogs(next.logs);
+      // The app closed to install an update; say how it ended.
+      if (next.updatedTo) {
+        toast("ok", getDict(next.config.locale).updates.updated.replace("{v}", next.updatedTo));
+        setAppRelease(null);
+      } else if (next.updateFailed) {
+        toast(
+          "err",
+          getDict(next.config.locale).updates.updateFailed.replace("{v}", next.updateFailed),
+        );
+      }
     } catch {
       /* transient during startup */
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     refresh();
@@ -348,7 +358,7 @@ export default function App() {
     if (!appRelease) return;
     setAppUpdating(true);
     try {
-      await api.updateInstall(appRelease.url, appRelease.name);
+      await api.updateInstall(appRelease.url, appRelease.name, appRelease.version);
     } catch (e) {
       toast("err", String(e));
       setAppUpdating(false);

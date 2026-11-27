@@ -356,6 +356,8 @@ const ru = {
     downloading: "Скачиваем…",
     hint: "Обновление скачивается с GitHub Releases и устанавливается поверх текущей версии.",
     bannerTitle: "Доступно обновление Zapret Nova",
+    updated: "Обновлено до версии {v}",
+    updateFailed: "Обновление {v} не установилось — скачайте установщик вручную",
   },
   maint: {
     exportDiag: "Экспорт диагностики",
@@ -753,6 +755,8 @@ const en: Dict = {
     downloading: "Downloading…",
     hint: "The update is downloaded from GitHub Releases and installed over the current version.",
     bannerTitle: "Zapret Nova update available",
+    updated: "Updated to version {v}",
+    updateFailed: "Update {v} did not install — download the installer manually",
   },
   maint: {
     exportDiag: "Export diagnostics",
