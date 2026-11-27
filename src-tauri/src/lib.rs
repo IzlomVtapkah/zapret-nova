@@ -1761,3 +1761,24 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_hotkey_parses() {
+        let cfg = Config::default();
+        assert!(
+            cfg.hotkey.parse::<Shortcut>().is_ok(),
+            "default hotkey {:?} must be accepted by the shortcut parser",
+            cfg.hotkey
+        );
+    }
+
+    #[test]
+    fn hotkey_variants_parse() {
+        for combo in ["Ctrl+Alt+Z", "ctrl+shift+f9", "Alt+F1"] {
+            assert!(combo.parse::<Shortcut>().is_ok(), "{combo} should parse");
+        }
+    }
+}
