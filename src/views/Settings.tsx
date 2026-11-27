@@ -323,12 +323,6 @@ export function SettingsView({
             >
               English
             </button>
-            <button
-              className={snap.config.locale === "uk" ? "on" : ""}
-              onClick={() => onPatch({ locale: "uk" })}
-            >
-              Українська
-            </button>
           </div>
         </div>
         <div className="setting-row">

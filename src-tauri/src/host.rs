@@ -375,6 +375,25 @@ async fn stop_child(shared: &Shared) -> bool {
     }
 }
 
+/// Kills every winws.exe, including processes this helper never spawned: a
+/// leftover from a previous app run, a service started by an earlier version,
+/// or a process launched by another tool. Only an elevated helper can do this,
+/// which is why it must not rely on the child handle alone.
+async fn kill_leftovers() -> bool {
+    match Command::new("taskkill")
+        .args(["/IM", "winws.exe", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .await
+    {
+        // taskkill exits with 128 when there was nothing to kill.
+        Ok(out) => out.status.success(),
+        Err(_) => false,
+    }
+}
+
 async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
     let cmd = req.get("cmd").and_then(|v| v.as_str()).unwrap_or_default();
     match cmd {
@@ -448,12 +467,26 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
         }
         "stop" => {
             let stopped = stop_child(shared).await;
-            if stopped {
+            // Never trust the child handle alone: a winws.exe left over from a
+            // previous session (or started by another launcher) would survive
+            // and keep the UI showing "enabled" forever.
+            let killed = kill_leftovers().await;
+            if stopped || killed {
                 let _ = shared
                     .clients
                     .send(json!({ "ev": "state", "running": false }).to_string());
             }
-            json!({ "ok": true, "stopped": stopped })
+            json!({ "ok": true, "stopped": stopped, "killed": killed })
+        }
+        "kill" => {
+            stop_child(shared).await;
+            let killed = kill_leftovers().await;
+            if killed {
+                let _ = shared
+                    .clients
+                    .send(json!({ "ev": "state", "running": false }).to_string());
+            }
+            json!({ "ok": true, "killed": killed })
         }
         "status" => {
             let mut guard = shared.child.lock().await;

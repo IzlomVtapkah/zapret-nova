@@ -133,6 +133,9 @@ impl Config {
             self.hotkey = "Ctrl+Alt+Z".into();
         }
         self.watchdog_interval = self.watchdog_interval.clamp(10, 900);
+        if !matches!(self.locale.as_str(), "ru" | "en") {
+            self.locale = "ru".into();
+        }
         if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
             self.theme = "dark".into();
         }
@@ -230,6 +233,7 @@ mod tests {
             watchdog_interval: 0,
             theme: "neon".into(),
             hotkey: "  ".into(),
+            locale: "uk".into(),
             ..Config::default()
         };
         cfg.normalize();
@@ -238,6 +242,11 @@ mod tests {
         assert_eq!(cfg.watchdog_interval, 10);
         assert_eq!(cfg.theme, "dark");
         assert_eq!(cfg.hotkey, "Ctrl+Alt+Z");
+        // Languages that are no longer shipped fall back to Russian.
+        assert_eq!(cfg.locale, "ru");
+        cfg.locale = "en".into();
+        cfg.normalize();
+        assert_eq!(cfg.locale, "en");
     }
 
     #[test]

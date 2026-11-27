@@ -1,0 +1,27 @@
+PackageIdentifier: IzlomVtapkah.ZapretNova
+PackageVersion: 0.2.1
+PackageLocale: ru-RU
+Publisher: IzlomVtapkah
+PublisherUrl: https://github.com/IzlomVtapkah
+PublisherSupportUrl: https://github.com/IzlomVtapkah/zapret-nova/issues
+Author: IzlomVtapkah
+PackageName: Zapret Nova
+PackageUrl: https://github.com/IzlomVtapkah/zapret-nova
+License: MIT
+LicenseUrl: https://github.com/IzlomVtapkah/zapret-nova/blob/main/LICENSE
+Copyright: Copyright (c) zapret authors (bol-van, Flowseal)
+ShortDescription: Оболочка для zapret с автоподбором, самовосстановлением и Telegram-прокси
+Description: Zapret Nova — открытая оболочка на Tauri над движком обхода блокировок zapret. Сама скачивает официальную сборку Flowseal, разбирает её .bat-стратегии во время работы, подбирает лучшую под вашего провайдера, перезапускает обход при потере связи, переключает стратегии по профилям сети и может запускать управляемый Telegram-прокси (MTProto через WebSocket).
+Moniker: zapret-nova
+Tags:
+  - zapret
+  - dpi
+  - обход
+  - блокировки
+  - youtube
+  - discord
+  - telegram
+  - прокси
+ReleaseNotesUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/tag/v0.2.1
+ManifestType: locale
+ManifestVersion: 1.9.0

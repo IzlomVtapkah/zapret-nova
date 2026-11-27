@@ -1,4 +1,4 @@
-export type Locale = "ru" | "en" | "uk";
+export type Locale = "ru" | "en";
 export type Theme = "dark" | "light" | "system";
 
 export interface NetworkProfile {

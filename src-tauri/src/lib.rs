@@ -376,27 +376,67 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
 
 async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
     let state = app.state::<AppState>();
-    if let Some(client) = state.host.lock().await.clone() {
+    let was_running = runtime_now(&state).await.running;
+
+    // A helper from an earlier session may be gone while its winws.exe still
+    // runs. Asking for elevation is then the only way to stop an elevated
+    // process, so make sure a helper exists whenever something is running.
+    let mut client = state.host.lock().await.clone();
+    let (service_installed, _) = diag::service_info(SERVICE_NAME).await;
+    if client.is_none() && (was_running || service_installed) {
+        // Elevate once, up front. Without the helper an elevated winws.exe or a
+        // registered service cannot be stopped at all (UAC cancellation ends here).
+        match host::ensure(app).await {
+            Ok(fresh) => {
+                *state.host.lock().await = Some(fresh.clone());
+                client = Some(fresh);
+            }
+            Err(e) => {
+                return Err(format!(
+                    "Нужны права администратора, чтобы остановить обход: {e}"
+                ))
+            }
+        }
+    }
+
+    if let Some(client) = &client {
         let _ = client
             .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
             .await;
         let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
-    } else {
-        // No privileged helper yet: try stopping a service registered earlier.
-        let (installed, _) = diag::service_info(SERVICE_NAME).await;
-        if installed {
-            let client = host::ensure(app).await?;
-            *state.host.lock().await = Some(client.clone());
-            let _ = client
-                .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
-                .await;
-        }
     }
+
+    // Give WinDivert time to unload, then check reality instead of flags.
+    let mut rt = runtime_now(&state).await;
+    for attempt in 0..4 {
+        if !rt.running {
+            break;
+        }
+        if attempt == 2 {
+            // Process exit can lag behind the kill request; force one last try
+            // before reporting a failure.
+            if let Some(client) = state.host.lock().await.clone() {
+                let _ = client.call(serde_json::json!({ "cmd": "kill" })).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        rt = runtime_now(&state).await;
+    }
+
+    if rt.running {
+        // Keep the uptime clock and the selected strategy: the bypass is still
+        // live, so pretending it stopped would corrupt the statistics.
+        let _ = app.emit("runtime-changed", ());
+        refresh_tray(app);
+        return Err(format!(
+            "winws.exe всё ещё работает (PID {}) — нажмите «Остановить и удалить winws.exe» в настройках",
+            rt.pid.unwrap_or(0)
+        ));
+    }
+
     accumulate_uptime(app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let rt = runtime_now(&state).await;
     let _ = app.emit("runtime-changed", ());
     refresh_tray(app);
     notify(app, "Zapret Nova", "Обход выключен");

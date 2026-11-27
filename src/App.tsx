@@ -233,11 +233,13 @@ export default function App() {
       setToggling(true);
       try {
         await api.stop();
-        await refresh();
         toast("ok", t.toasts.stopped);
       } catch (e) {
         toast("err", String(e));
       } finally {
+        // Refresh either way: on failure the window must show the real state
+        // instead of pretending the bypass went off.
+        await refresh();
         setToggling(false);
       }
       return;
@@ -442,9 +444,6 @@ export default function App() {
               </button>
               <button className={locale === "en" ? "on" : ""} onClick={() => patch({ locale: "en" })}>
                 EN
-              </button>
-              <button className={locale === "uk" ? "on" : ""} onClick={() => patch({ locale: "uk" })}>
-                UK
               </button>
             </div>
           </div>

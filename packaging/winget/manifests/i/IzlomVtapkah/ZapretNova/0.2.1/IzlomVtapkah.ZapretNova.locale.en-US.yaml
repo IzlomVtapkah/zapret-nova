@@ -1,0 +1,27 @@
+PackageIdentifier: IzlomVtapkah.ZapretNova
+PackageVersion: 0.2.1
+PackageLocale: en-US
+Publisher: IzlomVtapkah
+PublisherUrl: https://github.com/IzlomVtapkah
+PublisherSupportUrl: https://github.com/IzlomVtapkah/zapret-nova/issues
+Author: IzlomVtapkah
+PackageName: Zapret Nova
+PackageUrl: https://github.com/IzlomVtapkah/zapret-nova
+License: MIT
+LicenseUrl: https://github.com/IzlomVtapkah/zapret-nova/blob/main/LICENSE
+Copyright: Copyright (c) zapret authors (bol-van, Flowseal)
+ShortDescription: GUI shell for zapret with auto-tune, self-healing and Telegram proxy
+Description: Zapret Nova is an open Tauri shell around the zapret DPI bypass engine. It downloads the official Flowseal build, parses its .bat strategies at runtime, auto-tunes the best one for your ISP, restarts the bypass when connectivity drops, switches strategies per network profile and can run a managed Telegram MTProto-over-WebSocket proxy.
+Moniker: zapret-nova
+Tags:
+  - zapret
+  - dpi
+  - bypass
+  - censorship
+  - youtube
+  - discord
+  - telegram
+  - proxy
+ReleaseNotesUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/tag/v0.2.1
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
