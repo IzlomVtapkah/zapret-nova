@@ -1,0 +1,81 @@
+use std::path::PathBuf;
+
+pub fn data_root() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let p = base.join("ZapretNova");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+pub fn engine_dir() -> PathBuf {
+    data_root().join("engine")
+}
+
+pub fn engine_bin() -> PathBuf {
+    engine_dir().join("bin")
+}
+
+pub fn engine_lists() -> PathBuf {
+    engine_dir().join("lists")
+}
+
+pub fn config_path() -> PathBuf {
+    data_root().join("config.json")
+}
+
+pub fn host_lock_path() -> PathBuf {
+    data_root().join("host.json")
+}
+
+pub fn logs_dir() -> PathBuf {
+    let p = data_root().join("logs");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+pub fn winws_log() -> PathBuf {
+    logs_dir().join("winws.log")
+}
+
+pub fn tmp_dir() -> PathBuf {
+    let p = data_root().join("tmp");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+/// User-supplied `.bat` strategies; survives engine reinstalls.
+pub fn strategies_dir() -> PathBuf {
+    let p = data_root().join("strategies");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+/// Exported strategy copies.
+pub fn exports_dir() -> PathBuf {
+    let p = data_root().join("exports");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+pub fn hosts_backup() -> PathBuf {
+    data_root().join("hosts.bak")
+}
+
+pub fn tgproxy_dir() -> PathBuf {
+    let p = data_root().join("tgproxy");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+pub fn version_file() -> PathBuf {
+    engine_dir().join(".version")
+}
+
+pub fn installed_version() -> Option<String> {
+    std::fs::read_to_string(version_file())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}

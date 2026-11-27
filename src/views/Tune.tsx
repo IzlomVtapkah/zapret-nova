@@ -1,0 +1,203 @@
+import type { Dict } from "../i18n";
+import type { Snapshot, TuneReport, TuneResult } from "../types";
+import { Icon } from "../components/Icon";
+import { Spinner } from "../components/Ui";
+
+export type TuneState = {
+  running: boolean;
+  phase: "idle" | "baseline" | "testing" | "done";
+  index: number;
+  total: number;
+  currentId: string | null;
+  partial: TuneResult[];
+  report: TuneReport | null;
+  startedAt: number | null;
+};
+
+type Props = {
+  snap: Snapshot;
+  t: Dict;
+  tune: TuneState;
+  applying: string | null;
+  onStart: () => void;
+  onCancel: () => void;
+  onApply: (id: string) => void;
+};
+
+function ScoreRow({
+  rank,
+  result,
+  t,
+  best,
+  onApply,
+  applying,
+}: {
+  rank: number;
+  result: TuneResult;
+  t: Dict;
+  best: boolean;
+  onApply: (id: string) => void;
+  applying: string | null;
+}) {
+  return (
+    <div className={`result${best ? " best" : ""}`}>
+      <div className="rank">{rank}</div>
+      <div style={{ minWidth: 0 }}>
+        <div className="strategy-name" style={{ fontSize: 13.5 }}>
+          {result.id}
+          {best && <span className="pill ok">{t.common.best}</span>}
+        </div>
+        <div className="bar">
+          <i style={{ width: `${Math.max(2, result.score)}%` }} />
+        </div>
+        <div className="result-meta">
+          {result.summary.ok}/{result.summary.total} ·{" "}
+          {result.summary.avgMs != null ? `${result.summary.avgMs} ${t.common.ms}` : "—"}
+          {result.error ? ` · ${result.error}` : ""}
+        </div>
+      </div>
+      <div className="dots">
+        {result.probes.map((p) => (
+          <i
+            key={p.key}
+            className={p.ok ? "ok" : "fail"}
+            title={`${p.host}${p.ms != null ? ` · ${p.ms} ${t.common.ms}` : ""}${p.error ? ` · ${p.error}` : ""}`}
+          />
+        ))}
+      </div>
+      <div style={{ textAlign: "right" }}>
+        <div className="result-score">{Math.round(result.score)}</div>
+        <button
+          className="btn sm ghost"
+          style={{ marginTop: 6 }}
+          onClick={() => onApply(result.id)}
+          disabled={applying !== null || !!result.error}
+        >
+          {applying === result.id ? <Spinner dark /> : t.common.apply}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply }: Props) {
+  const report = tune.report ?? snap.config.lastTune;
+  const results = tune.running ? tune.partial : report?.results ?? [];
+  const bestId = report?.best ?? null;
+  const progress =
+    tune.phase === "baseline"
+      ? 3
+      : tune.total > 0
+        ? Math.round(((tune.index + (tune.running ? 0.5 : 1)) / tune.total) * 100)
+        : 0;
+
+  return (
+    <>
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="tune-hero">
+          <div style={{ minWidth: 0 }}>
+            <div className="card-title" style={{ marginBottom: 6 }}>
+              <Icon name="wand" size={16} />
+              {t.tune.start}
+            </div>
+            <p className="page-sub" style={{ margin: 0 }}>
+              {t.tune.note}
+            </p>
+            {tune.running && (
+              <>
+                <div className="progress">
+                  <i style={{ width: `${Math.min(100, progress)}%` }} />
+                </div>
+                <div className="tune-live">
+                  <span>
+                    {tune.phase === "baseline"
+                      ? t.tune.baseline
+                      : `${t.tune.testing} ${tune.currentId ?? ""}`}
+                  </span>
+                  <span className="uptime">
+                    {tune.phase === "baseline"
+                      ? "…"
+                      : `${Math.min(tune.index + 1, tune.total)} ${t.tune.of} ${tune.total}`}
+                  </span>
+                </div>
+              </>
+            )}
+            {!tune.running && report && (
+              <div className="tune-live">
+                <span>
+                  {t.tune.noBypass}: {report.baseline.ok}/{report.baseline.total}
+                </span>
+                <span>
+                  {t.tune.done}
+                  {report.cancelled ? " · остановлено" : ""}
+                </span>
+              </div>
+            )}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {tune.running ? (
+              <button className="btn danger" onClick={onCancel}>
+                <Icon name="stop" size={15} />
+                {t.tune.cancel}
+              </button>
+            ) : (
+              <button
+                className="btn primary"
+                onClick={onStart}
+                disabled={!snap.engine.installed || snap.strategies.length === 0}
+              >
+                <Icon name="play" size={15} />
+                {t.tune.start}
+              </button>
+            )}
+            {!tune.running && bestId && (
+              <button
+                className="btn"
+                onClick={() => onApply(bestId)}
+                disabled={applying !== null}
+              >
+                {t.common.applyBest}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {results.length === 0 && !tune.running ? (
+        <div className="empty">{t.tune.empty}</div>
+      ) : (
+        <>
+          <div className="toolbar" style={{ marginBottom: 10 }}>
+            <div className="card-title" style={{ margin: 0 }}>
+              {t.tune.results}
+            </div>
+            {report?.best && (
+              <span className="pill ok" style={{ marginLeft: "auto" }}>
+                {t.tune.bestNote}: {report.best}
+              </span>
+            )}
+          </div>
+          <div className="list">
+            {results.map((r, i) => (
+              <ScoreRow
+                key={r.id}
+                rank={i + 1}
+                result={r}
+                t={t}
+                best={r.id === bestId}
+                onApply={onApply}
+                applying={applying}
+              />
+            ))}
+          </div>
+          {!tune.running && report && report.best == null && (
+            <div className="banner warn" style={{ marginTop: 16 }}>
+              <Icon name="alert" />
+              <div>{t.tune.allFailed}</div>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,136 @@
+export type Locale = "ru" | "en";
+export type Theme = "dark" | "light";
+
+export interface Config {
+  locale: Locale;
+  theme: Theme;
+  selectedStrategy: string | null;
+  mode: "host" | "service";
+  gameFilter: boolean;
+  gameTcp: string;
+  gameUdp: string;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  runAtLogin: boolean;
+  customSites: string[];
+  ipsetEnabled: boolean;
+  tgEnabled: boolean;
+  tgPort: number;
+  tgSecret: string;
+  themingAccent: string;
+  lastTune: TuneReport | null;
+}
+
+export interface TgStatus {
+  installed: boolean;
+  running: boolean;
+  listening: boolean;
+  pid: number | null;
+  port: number;
+  secret: string;
+  link: string;
+  version: string | null;
+  logPath: string;
+  since: number | null;
+}
+
+export interface TgRelease {
+  version: string;
+  url: string;
+  size: number;
+  published: string;
+}
+
+export interface EngineInfo {
+  installed: boolean;
+  version: string | null;
+  path: string;
+}
+
+export interface Strategy {
+  id: string;
+  name: string;
+  group: string;
+  variant: string;
+  args: string;
+  desyncs: string[];
+  features: string[];
+  ports: string[];
+  file: string;
+}
+
+export interface Runtime {
+  running: boolean;
+  mode: "off" | "host" | "service";
+  pid: number | null;
+  strategy: string | null;
+  since: number | null;
+  serviceInstalled: boolean;
+}
+
+export interface Snapshot {
+  config: Config;
+  engine: EngineInfo;
+  strategies: Strategy[];
+  runtime: Runtime;
+  busy: string | null;
+  logs: string[];
+  conflicts: string[];
+  tg: TgStatus;
+}
+
+export interface Probe {
+  key: string;
+  host: string;
+  group: string;
+  ok: boolean;
+  ms: number | null;
+  status: number | null;
+  error: string | null;
+}
+
+export interface ProbeSummary {
+  ok: number;
+  total: number;
+  avgMs: number | null;
+}
+
+export interface TuneResult {
+  id: string;
+  score: number;
+  summary: ProbeSummary;
+  probes: Probe[];
+  error: string | null;
+}
+
+export interface TuneReport {
+  finishedAt: number;
+  baseline: ProbeSummary;
+  results: TuneResult[];
+  best: string | null;
+  cancelled: boolean;
+}
+
+export interface DiagCheck {
+  id: string;
+  level: "ok" | "warn" | "error" | "info";
+  data: Record<string, any>;
+}
+
+export interface Release {
+  version: string;
+  url: string;
+  size: number;
+  published: string;
+  notes: string;
+}
+
+export interface TuneProgress {
+  phase: "baseline" | "baseline-done" | "testing" | "result" | "done";
+  index?: number;
+  total?: number;
+  id?: string;
+  result?: TuneResult;
+  report?: TuneReport;
+  summary?: ProbeSummary;
+}
