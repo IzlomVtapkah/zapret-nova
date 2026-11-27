@@ -5,10 +5,50 @@ use crate::paths;
 
 pub const SERVICE_NAME: &str = "zapretnova";
 
+/// A strategy bound to a network (Wi-Fi SSID or IP subnet).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkProfile {
+    pub id: String,
+    pub name: String,
+    /// Exact Wi-Fi name to match, case-insensitive. Empty = ignore.
+    pub ssid: String,
+    /// IPv4 subnet prefix like `192.168.1.` to match. Empty = ignore.
+    pub subnet: String,
+    pub strategy: String,
+    pub enabled: bool,
+}
+
+impl NetworkProfile {
+    pub fn matches(&self, ssid: Option<&str>, subnet: Option<&str>) -> bool {
+        let ssid_ok = !self.ssid.trim().is_empty()
+            && ssid
+                .map(|s| s.eq_ignore_ascii_case(self.ssid.trim()))
+                .unwrap_or(false);
+        let subnet_ok = !self.subnet.trim().is_empty()
+            && subnet
+                .map(|s| s.starts_with(self.subnet.trim()))
+                .unwrap_or(false);
+        ssid_ok || subnet_ok
+    }
+}
+
+/// Lifetime counters, persisted in config.json.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Stats {
+    pub total_seconds: u64,
+    pub starts: u64,
+    pub restarts: u64,
+    pub outages: u64,
+    pub last_outage: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
     pub locale: String,
+    /// "dark", "light" or "system".
     pub theme: String,
     pub selected_strategy: Option<String>,
     /// Preferred way to run the bypass: "host" (on demand) or "service" (boot).
@@ -31,6 +71,21 @@ pub struct Config {
     pub tg_secret: String,
     pub theming_accent: String,
     pub last_tune: Option<crate::autotune::TuneReport>,
+
+    /// Global hotkey that toggles the bypass.
+    pub hotkey_enabled: bool,
+    pub hotkey: String,
+    /// Windows toast notifications for start/stop/errors.
+    pub notifications: bool,
+    /// Watchdog: restart the bypass when the connection dies.
+    pub watchdog_enabled: bool,
+    /// Probe interval in seconds.
+    pub watchdog_interval: u32,
+    /// When a restart does not help, try the next strategy from the auto-tune ranking.
+    pub watchdog_switch: bool,
+    /// Strategy per network.
+    pub network_profiles: Vec<NetworkProfile>,
+    pub stats: Stats,
 }
 
 impl Default for Config {
@@ -53,6 +108,14 @@ impl Default for Config {
             tg_secret: String::new(),
             theming_accent: "aurora".into(),
             last_tune: None,
+            hotkey_enabled: false,
+            hotkey: "Ctrl+Alt+Z".into(),
+            notifications: true,
+            watchdog_enabled: false,
+            watchdog_interval: 30,
+            watchdog_switch: true,
+            network_profiles: Vec::new(),
+            stats: Stats::default(),
         }
     }
 }
@@ -66,7 +129,19 @@ impl Config {
         if self.tg_port < 1024 {
             self.tg_port = 1443;
         }
+        if self.hotkey.trim().is_empty() {
+            self.hotkey = "Ctrl+Alt+Z".into();
+        }
+        self.watchdog_interval = self.watchdog_interval.clamp(10, 900);
+        if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
+            self.theme = "dark".into();
+        }
         self.custom_sites.retain(|s| !s.trim().is_empty());
+        self.network_profiles.retain(|p| !p.id.is_empty());
+        for p in self.network_profiles.iter_mut() {
+            p.ssid = p.ssid.trim().to_string();
+            p.subnet = p.subnet.trim().to_string();
+        }
     }
 
     pub fn game_tcp_effective(&self) -> String {
@@ -131,5 +206,62 @@ pub fn save(cfg: &Config) {
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_shape() {
+        let s = random_secret();
+        assert!(valid_secret(&s), "generated secret must be 32 hex chars: {s}");
+        assert!(!valid_secret(""));
+        assert!(!valid_secret(&s[..31]));
+        assert!(!valid_secret("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+    }
+
+    #[test]
+    fn normalize_clamps_values() {
+        let mut cfg = Config {
+            tg_secret: "bad".into(),
+            tg_port: 1,
+            watchdog_interval: 0,
+            theme: "neon".into(),
+            hotkey: "  ".into(),
+            ..Config::default()
+        };
+        cfg.normalize();
+        assert!(valid_secret(&cfg.tg_secret));
+        assert_eq!(cfg.tg_port, 1443);
+        assert_eq!(cfg.watchdog_interval, 10);
+        assert_eq!(cfg.theme, "dark");
+        assert_eq!(cfg.hotkey, "Ctrl+Alt+Z");
+    }
+
+    #[test]
+    fn profile_matching() {
+        let p = NetworkProfile {
+            id: "1".into(),
+            name: "Home".into(),
+            ssid: "MyWifi".into(),
+            subnet: "192.168.1.".into(),
+            strategy: "s".into(),
+            enabled: true,
+        };
+        assert!(p.matches(Some("mywifi"), None));
+        assert!(p.matches(None, Some("192.168.1.")));
+        assert!(p.matches(None, Some("192.168.1.42")));
+        assert!(!p.matches(Some("other"), Some("10.0.0.")));
+        assert!(!p.matches(None, None));
+    }
+
+    #[test]
+    fn builds_battle_ports() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.game_tcp_effective(), "12");
+        cfg.game_filter = true;
+        assert_eq!(cfg.game_tcp_effective(), "1024-65535");
     }
 }

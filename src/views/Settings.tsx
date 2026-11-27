@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Dict } from "../i18n";
 import { api } from "../api";
-import type { Config, Snapshot } from "../types";
+import type { AppRelease, Config, NetworkProfile, Snapshot } from "../types";
 import { Icon } from "../components/Icon";
 import { Switch, Spinner } from "../components/Ui";
 
@@ -13,9 +13,17 @@ type Props = {
   onCheckUpdate: () => void;
   installing: boolean;
   onToast: (kind: "ok" | "err", text: string) => void;
+  appRelease: AppRelease | null;
+  appChecking: boolean;
+  appUpdating: boolean;
+  onCheckAppUpdate: () => void;
+  onInstallAppUpdate: () => void;
+  onConfigReplaced: (cfg: Config) => void;
 };
 
 type ListKind = "domains" | "exclude-domains" | "exclude-ips";
+
+const fileBase = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 export function SettingsView({
   snap,
@@ -25,6 +33,12 @@ export function SettingsView({
   onCheckUpdate,
   installing,
   onToast,
+  appRelease,
+  appChecking,
+  appUpdating,
+  onCheckAppUpdate,
+  onInstallAppUpdate,
+  onConfigReplaced,
 }: Props) {
   const [listsOpen, setListsOpen] = useState(false);
   const [kind, setKind] = useState<ListKind>("domains");
@@ -36,10 +50,21 @@ export function SettingsView({
   const [hostsPath, setHostsPath] = useState("");
   const [hostsBusy, setHostsBusy] = useState(false);
   const [killing, setKilling] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [intervalDraft, setIntervalDraft] = useState(String(snap.config.watchdogInterval));
+  const [hotkeyDraft, setHotkeyDraft] = useState(snap.config.hotkey);
 
   useEffect(() => {
     setSitesDraft(snap.config.customSites.join("\n"));
   }, [snap.config.customSites.join("\n")]);
+
+  useEffect(() => {
+    setIntervalDraft(String(snap.config.watchdogInterval));
+  }, [snap.config.watchdogInterval]);
+
+  useEffect(() => {
+    setHotkeyDraft(snap.config.hotkey);
+  }, [snap.config.hotkey]);
 
   const saveSites = () => {
     const list = sitesDraft
@@ -48,6 +73,24 @@ export function SettingsView({
       .filter(Boolean);
     onPatch({ customSites: list });
     onToast("ok", t.common.saved);
+  };
+
+  const saveInterval = () => {
+    const n = Number(intervalDraft);
+    const value = Number.isFinite(n)
+      ? Math.min(900, Math.max(10, Math.round(n)))
+      : snap.config.watchdogInterval;
+    setIntervalDraft(String(value));
+    if (value !== snap.config.watchdogInterval) onPatch({ watchdogInterval: value });
+  };
+
+  const saveHotkey = () => {
+    const value = hotkeyDraft.trim();
+    if (!value) {
+      setHotkeyDraft(snap.config.hotkey);
+      return;
+    }
+    if (value !== snap.config.hotkey) onPatch({ hotkey: value });
   };
 
   const loadHosts = async () => {
@@ -122,6 +165,103 @@ export function SettingsView({
     }
   };
 
+  const exportDiag = async () => {
+    setBusyAction("diag");
+    try {
+      const path = await api.exportDiagnostics();
+      onToast("ok", `${t.maint.exported} · ${fileBase(path)}`);
+      await api.openFolder("exports");
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const backupConfig = async () => {
+    setBusyAction("backup");
+    try {
+      const path = await api.configExport();
+      onToast("ok", t.maint.exportedPath.replace("{p}", fileBase(path)));
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const importConfig = async () => {
+    setBusyAction("import");
+    try {
+      const cfg = await api.configImport();
+      onConfigReplaced(cfg);
+      onToast("ok", t.maint.imported);
+    } catch (e) {
+      const msg = String(e);
+      if (!/отмен|cancel/i.test(msg)) onToast("err", msg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const resetConfig = async () => {
+    if (!window.confirm(t.maint.resetConfirm)) return;
+    setBusyAction("reset");
+    try {
+      const cfg = await api.configReset();
+      onConfigReplaced(cfg);
+      onToast("ok", t.maint.resetDone);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const cleanDiscord = async () => {
+    setBusyAction("discord");
+    try {
+      const res = await api.discordClean();
+      onToast("ok", t.maint.discordDone.replace("{mb}", (res.freedBytes / 1048576).toFixed(1)));
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const testNotification = async () => {
+    try {
+      await api.notifyTest();
+    } catch (e) {
+      onToast("err", String(e));
+    }
+  };
+
+  const profiles = snap.config.networkProfiles;
+  const setProfiles = (next: NetworkProfile[]) => onPatch({ networkProfiles: next });
+
+  const addProfile = () => {
+    const strategy = snap.config.selectedStrategy ?? snap.strategies[0]?.id;
+    if (!strategy) {
+      onToast("err", t.profiles.needStrategy);
+      return;
+    }
+    const id =
+      (globalThis.crypto as any)?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const ssid = snap.network.ssid ?? "";
+    const subnet = snap.network.subnet ?? "";
+    const name = snap.network.label === "—" ? t.profiles.current : snap.network.label;
+    setProfiles([...profiles, { id, name, ssid, subnet, strategy, enabled: true }]);
+    onToast("ok", t.profiles.added);
+  };
+
+  const updateProfile = (id: string, patch: Partial<NetworkProfile>) =>
+    setProfiles(profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+
+  const removeProfile = (id: string) =>
+    setProfiles(profiles.filter((p) => p.id !== id));
+
   useEffect(() => {
     if (hostsOpen && !hostsText) loadHosts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -183,6 +323,12 @@ export function SettingsView({
             >
               English
             </button>
+            <button
+              className={snap.config.locale === "uk" ? "on" : ""}
+              onClick={() => onPatch({ locale: "uk" })}
+            >
+              Українська
+            </button>
           </div>
         </div>
         <div className="setting-row">
@@ -201,6 +347,12 @@ export function SettingsView({
               onClick={() => onPatch({ theme: "light" })}
             >
               {t.settings.light}
+            </button>
+            <button
+              className={snap.config.theme === "system" ? "on" : ""}
+              onClick={() => onPatch({ theme: "system" })}
+            >
+              {t.settings.system}
             </button>
           </div>
         </div>
@@ -303,6 +455,174 @@ export function SettingsView({
 
       <div className="card" style={{ marginBottom: 18 }}>
         <div className="card-title">
+          <Icon name="bolt" size={16} />
+          {t.hotkey.title}
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.hotkey.enable}</b>
+            <p>{t.hotkey.hint}</p>
+          </div>
+          <Switch
+            on={snap.config.hotkeyEnabled}
+            onChange={(v) => onPatch({ hotkeyEnabled: v })}
+          />
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.hotkey.combo}</b>
+            <p>{t.hotkey.example}</p>
+          </div>
+          <input
+            className="input mono"
+            style={{ width: 190 }}
+            value={hotkeyDraft}
+            disabled={!snap.config.hotkeyEnabled}
+            onChange={(e) => setHotkeyDraft(e.target.value)}
+            onBlur={saveHotkey}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+          />
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.notifications.title}</b>
+            <p>{t.notifications.hint}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button className="btn sm" onClick={testNotification}>
+              {t.notifications.test}
+            </button>
+            <Switch
+              on={snap.config.notifications}
+              onChange={(v) => onPatch({ notifications: v })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
+          <Icon name="activity" size={16} />
+          {t.watchdog.title}
+          <span style={{ marginLeft: "auto" }}>
+            <span className={`pill ${snap.config.watchdogEnabled ? "ok" : ""}`}>
+              {snap.config.watchdogEnabled ? t.watchdog.on : t.watchdog.off}
+            </span>
+          </span>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.watchdog.enable}</b>
+            <p>{t.watchdog.hint}</p>
+          </div>
+          <Switch
+            on={snap.config.watchdogEnabled}
+            onChange={(v) => onPatch({ watchdogEnabled: v })}
+          />
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.watchdog.interval}</b>
+          </div>
+          <input
+            className="input mono"
+            type="number"
+            min={10}
+            max={900}
+            style={{ width: 110 }}
+            value={intervalDraft}
+            disabled={!snap.config.watchdogEnabled}
+            onChange={(e) => setIntervalDraft(e.target.value)}
+            onBlur={saveInterval}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+          />
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.watchdog.switchStrategy}</b>
+            <p>{t.watchdog.switchHint}</p>
+          </div>
+          <Switch
+            on={snap.config.watchdogSwitch}
+            onChange={(v) => onPatch({ watchdogSwitch: v })}
+          />
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
+          <Icon name="globe" size={16} />
+          {t.profiles.title}
+          <button className="btn sm primary" style={{ marginLeft: "auto" }} onClick={addProfile}>
+            <Icon name="download" size={14} />
+            {t.profiles.add}
+          </button>
+        </div>
+        <p className="field-hint" style={{ marginBottom: 12 }}>
+          {t.profiles.hint} {t.profiles.addHint}
+        </p>
+        <div className="result-meta" style={{ marginBottom: 12 }}>
+          {t.profiles.current}: {snap.network.label}
+          {snap.network.ssid ? ` · ${t.profiles.ssid}: ${snap.network.ssid}` : ""}
+          {snap.network.subnet ? ` · ${t.profiles.subnet}: ${snap.network.subnet}` : ""}
+        </div>
+        {profiles.length === 0 ? (
+          <div className="field-hint">{t.profiles.empty}</div>
+        ) : (
+          <div className="profile-list">
+            {profiles.map((p) => (
+              <div className="profile-row" key={p.id}>
+                <div className="profile-main">
+                  <input
+                    className="input"
+                    value={p.name}
+                    placeholder={t.profiles.name}
+                    onChange={(e) => updateProfile(p.id, { name: e.target.value })}
+                  />
+                  <div className="profile-net">
+                    {p.ssid ? `${t.profiles.ssid}: ${p.ssid}` : ""}
+                    {p.ssid && p.subnet ? " · " : ""}
+                    {p.subnet ? `${t.profiles.subnet}: ${p.subnet}` : ""}
+                    {!p.ssid && !p.subnet ? t.profiles.current : ""}
+                  </div>
+                </div>
+                <select
+                  className="input"
+                  value={p.strategy}
+                  onChange={(e) => updateProfile(p.id, { strategy: e.target.value })}
+                >
+                  {snap.strategies.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                  {!snap.strategies.some((s) => s.id === p.strategy) && (
+                    <option value={p.strategy}>{p.strategy}</option>
+                  )}
+                </select>
+                <Switch
+                  on={p.enabled}
+                  onChange={(v) => updateProfile(p.id, { enabled: v })}
+                />
+                <button
+                  className="btn sm danger"
+                  onClick={() => removeProfile(p.id)}
+                  title={t.profiles.remove}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
           <Icon name="layers" size={16} />
           {t.settings.engineSection}
         </div>
@@ -340,6 +660,40 @@ export function SettingsView({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
+          <Icon name="download" size={16} />
+          {t.updates.title}
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.updates.current}</b>
+            <p className="mono">v{snap.appVersion}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn sm" onClick={onCheckAppUpdate} disabled={appChecking}>
+              {appChecking ? <Spinner /> : <Icon name="refresh" size={14} />}
+              {t.updates.check}
+            </button>
+            {appRelease && (
+              <button
+                className="btn sm primary"
+                onClick={onInstallAppUpdate}
+                disabled={appUpdating}
+              >
+                {appUpdating ? <Spinner /> : <Icon name="download" size={14} />}
+                {appUpdating ? t.updates.downloading : t.updates.install}
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="field-hint" style={{ margin: 0 }}>
+          {appRelease
+            ? t.updates.available.replace("{v}", appRelease.version)
+            : t.updates.hint}
+        </p>
       </div>
 
       <div className="card" style={{ marginBottom: 18 }}>
@@ -429,6 +783,52 @@ export function SettingsView({
             {t.settings.killWinws}
           </button>
         </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.maint.exportDiag}</b>
+            <p>{t.maint.exportDiagHint}</p>
+          </div>
+          <button className="btn sm" onClick={exportDiag} disabled={busyAction === "diag"}>
+            {busyAction === "diag" ? <Spinner /> : <Icon name="stethoscope" size={14} />}
+            {t.maint.exportDiag}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.maint.backup}</b>
+            <p>{t.maint.backupHint}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn sm" onClick={backupConfig} disabled={busyAction === "backup"}>
+              {busyAction === "backup" ? <Spinner /> : <Icon name="copy" size={14} />}
+              {t.maint.backup}
+            </button>
+            <button className="btn sm" onClick={importConfig} disabled={busyAction === "import"}>
+              {busyAction === "import" ? <Spinner /> : <Icon name="download" size={14} />}
+              {t.maint.import}
+            </button>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.maint.reset}</b>
+            <p>{t.maint.resetHint}</p>
+          </div>
+          <button className="btn sm danger" onClick={resetConfig} disabled={busyAction === "reset"}>
+            {busyAction === "reset" ? <Spinner /> : <Icon name="refresh" size={14} />}
+            {t.maint.reset}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.maint.discord}</b>
+            <p>{t.maint.discordHint}</p>
+          </div>
+          <button className="btn sm" onClick={cleanDiscord} disabled={busyAction === "discord"}>
+            {busyAction === "discord" ? <Spinner /> : <Icon name="trash" size={14} />}
+            {t.maint.discord}
+          </button>
+        </div>
       </div>
 
       <div className="card" style={{ marginBottom: 18 }}>
@@ -491,7 +891,7 @@ export function SettingsView({
           {t.settings.aboutText}
         </p>
         <div className="result-meta" style={{ marginTop: 10 }}>
-          Zapret Nova 0.1.0 · Tauri + React · {snap.engine.version ?? t.footer.noEngine}
+          Zapret Nova {snap.appVersion} · Tauri + React · {snap.engine.version ?? t.footer.noEngine}
         </div>
       </div>
     </>

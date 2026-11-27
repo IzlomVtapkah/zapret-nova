@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { I18nContext, getDict } from "./i18n";
-import type { Config, DiagCheck, Release, Snapshot } from "./types";
+import type { AppRelease, Config, DiagCheck, Release, Snapshot } from "./types";
 import { Icon } from "./components/Icon";
-import { Spinner } from "./components/Ui";
+import { Spinner, formatUptime } from "./components/Ui";
 import { StatusView } from "./views/Status";
 import { StrategiesView } from "./views/Strategies";
 import { TuneView, type TuneState } from "./views/Tune";
@@ -65,6 +65,12 @@ export default function App() {
   const [checks, setChecks] = useState<DiagCheck[] | null>(null);
   const [diagRunning, setDiagRunning] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [appRelease, setAppRelease] = useState<AppRelease | null>(null);
+  const [appChecking, setAppChecking] = useState(false);
+  const [appUpdating, setAppUpdating] = useState(false);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
+  );
   const toastId = useRef(1);
 
   const toast = useCallback((kind: "ok" | "err", text: string) => {
@@ -76,10 +82,19 @@ export default function App() {
   const locale = snap?.config.locale ?? "ru";
   const t = useMemo(() => getDict(locale), [locale]);
   const theme = snap?.config.theme ?? "dark";
+  const effectiveTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = () => setSystemDark(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme;
+  }, [effectiveTheme]);
 
   const refresh = useCallback(async () => {
     try {
@@ -96,6 +111,34 @@ export default function App() {
     const id = setInterval(refresh, 5000);
     return () => clearInterval(id);
   }, [refresh]);
+
+  const checkAppUpdate = useCallback(
+    async (silent: boolean) => {
+      setAppChecking(true);
+      try {
+        const rel = await api.updateCheck();
+        setAppRelease(rel.available ? rel : null);
+        if (!silent) {
+          toast(
+            "ok",
+            rel.available
+              ? getDict(locale).updates.available.replace("{v}", rel.version)
+              : getDict(locale).updates.latest,
+          );
+        }
+      } catch (e) {
+        if (!silent) toast("err", String(e));
+      } finally {
+        setAppChecking(false);
+      }
+    },
+    [locale, toast],
+  );
+
+  useEffect(() => {
+    checkAppUpdate(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const unlisteners: Array<() => void> = [];
@@ -154,6 +197,16 @@ export default function App() {
       unlisteners.push(
         await listen("host-lost", () => {
           setHostLost(true);
+        }),
+      );
+      unlisteners.push(
+        await listen<boolean>("compact-changed", (ev) => {
+          setSnap((s) => (s ? { ...s, compact: ev.payload } : s));
+        }),
+      );
+      unlisteners.push(
+        await listen<string>("goto-tab", (ev) => {
+          if (TABS.includes(ev.payload as Tab)) setTab(ev.payload as Tab);
         }),
       );
     };
@@ -280,6 +333,26 @@ export default function App() {
     }
   };
 
+  const setCompact = async (on: boolean) => {
+    try {
+      await api.setCompact(on);
+      setSnap((s) => (s ? { ...s, compact: on } : s));
+    } catch (e) {
+      toast("err", String(e));
+    }
+  };
+
+  const installAppUpdate = async () => {
+    if (!appRelease) return;
+    setAppUpdating(true);
+    try {
+      await api.updateInstall(appRelease.url, appRelease.name);
+    } catch (e) {
+      toast("err", String(e));
+      setAppUpdating(false);
+    }
+  };
+
   if (!snap) {
     return (
       <div style={{ display: "grid", placeItems: "center", height: "100vh" }}>
@@ -288,6 +361,20 @@ export default function App() {
           {t.common.loading}
         </div>
       </div>
+    );
+  }
+
+  if (snap.compact) {
+    return (
+      <I18nContext.Provider value={{ t, locale }}>
+        <CompactBar
+          snap={snap}
+          t={t}
+          toggling={toggling}
+          onToggle={toggle}
+          onExpand={() => setCompact(false)}
+        />
+      </I18nContext.Provider>
     );
   }
 
@@ -356,6 +443,9 @@ export default function App() {
               <button className={locale === "en" ? "on" : ""} onClick={() => patch({ locale: "en" })}>
                 EN
               </button>
+              <button className={locale === "uk" ? "on" : ""} onClick={() => patch({ locale: "uk" })}>
+                UK
+              </button>
             </div>
           </div>
         </aside>
@@ -366,12 +456,21 @@ export default function App() {
               <h1 className="page-title">{headings[tab].title}</h1>
               {headings[tab].sub && <p className="page-sub">{headings[tab].sub}</p>}
             </div>
-            {snap.runtime.running && (
-              <span className="pill ok">
-                <span className="dot ok" />
-                {t.common.running}
-              </span>
-            )}
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {snap.runtime.running && (
+                <span className="pill ok">
+                  <span className="dot ok" />
+                  {t.common.running}
+                </span>
+              )}
+              <button
+                className="btn sm ghost"
+                onClick={() => setCompact(true)}
+                title={t.compact.expand}
+              >
+                <Icon name="minimize" size={15} />
+              </button>
+            </div>
           </div>
 
           {tab === "status" && (
@@ -385,16 +484,20 @@ export default function App() {
               toggling={toggling}
               hostLost={hostLost}
               conflicts={snap.conflicts ?? []}
+              appRelease={appRelease}
+              appUpdating={appUpdating}
               onToggle={toggle}
               onInstall={installEngine}
               onCheckUpdate={checkUpdate}
+              onFileDiag={() => setTab("diagnostics")}
+              onAppUpdate={installAppUpdate}
               onReconnect={async () => {
                 try {
                   await api.reconnect();
                   setHostLost(false);
                   await refresh();
                 } catch (e) {
-                  toast('err', String(e));
+                  toast("err", String(e));
                 }
               }}
               onGo={(next) => setTab(next as Tab)}
@@ -425,7 +528,13 @@ export default function App() {
           )}
 
           {tab === "diagnostics" && (
-            <DiagnosticsView t={t} checks={checks} running={diagRunning} onRun={runDiag} />
+            <DiagnosticsView
+              t={t}
+              checks={checks}
+              running={diagRunning}
+              onRun={runDiag}
+              onToast={toast}
+            />
           )}
 
           {tab === "telegram" && (
@@ -458,6 +567,14 @@ export default function App() {
               onCheckUpdate={checkUpdate}
               installing={installing}
               onToast={toast}
+              appRelease={appRelease}
+              appChecking={appChecking}
+              appUpdating={appUpdating}
+              onCheckAppUpdate={() => checkAppUpdate(false)}
+              onInstallAppUpdate={installAppUpdate}
+              onConfigReplaced={(cfg) =>
+                setSnap((s) => (s ? { ...s, config: cfg } : s))
+              }
             />
           )}
         </main>
@@ -472,5 +589,64 @@ export default function App() {
         </div>
       </div>
     </I18nContext.Provider>
+  );
+}
+
+function CompactBar({
+  snap,
+  t,
+  toggling,
+  onToggle,
+  onExpand,
+}: {
+  snap: Snapshot;
+  t: ReturnType<typeof getDict>;
+  toggling: boolean;
+  onToggle: () => void;
+  onExpand: () => void;
+}) {
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const active = snap.strategies.find(
+    (s) => s.id === (snap.runtime.strategy ?? snap.config.selectedStrategy),
+  );
+  const uptime = snap.runtime.since ? Math.max(0, Math.floor(now - snap.runtime.since)) : 0;
+
+  return (
+    <div className="compact" data-tauri-drag-region>
+      <div className="compact-head" data-tauri-drag-region>
+        <div className="status-line" style={{ fontSize: 15 }}>
+          <span className={`dot ${snap.runtime.running ? "ok live" : "warn"}`} />
+          {toggling ? t.status.starting : snap.runtime.running ? t.status.on : t.status.off}
+        </div>
+        <button className="btn ghost sm" onClick={onExpand} title={t.compact.expand}>
+          <Icon name="maximize" size={15} />
+        </button>
+      </div>
+      <div className="compact-body" data-tauri-drag-region>
+        <div className="compact-strategy">{active ? active.name : t.status.noStrategy}</div>
+        <div className="compact-uptime">
+          {snap.runtime.running ? `${t.status.uptime} ${formatUptime(uptime)}` : snap.network.label}
+        </div>
+      </div>
+      <div className="compact-actions">
+        <button
+          className={`btn sm ${snap.runtime.running ? "danger" : "primary"}`}
+          onClick={onToggle}
+          disabled={toggling}
+        >
+          {toggling ? <Spinner /> : <Icon name={snap.runtime.running ? "stop" : "power"} size={15} />}
+          {snap.runtime.running ? t.common.stop : t.common.start}
+        </button>
+        <button className="btn sm" onClick={onExpand}>
+          <Icon name="maximize" size={14} />
+          {t.compact.expand}
+        </button>
+      </div>
+    </div>
   );
 }

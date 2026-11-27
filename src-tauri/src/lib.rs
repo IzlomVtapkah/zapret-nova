@@ -5,19 +5,24 @@ pub mod diag;
 pub mod elevate;
 pub mod engine;
 pub mod host;
+pub mod netmon;
 pub mod paths;
 pub mod strategy;
 pub mod tgproxy;
+pub mod update;
 
 use serde::Serialize;
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WindowEvent};
 use tauri::Listener;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 use autotune::TuneReport;
 use config::{Config, SERVICE_NAME};
@@ -32,6 +37,9 @@ pub struct AppState {
     started_at: Mutex<Option<u64>>,
     active_strategy: Mutex<Option<String>>,
     conflicts: Mutex<Vec<String>>,
+    availability: Mutex<Vec<bool>>,
+    network: Mutex<netmon::Network>,
+    compact: Mutex<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +72,11 @@ struct Snapshot {
     logs: Vec<String>,
     conflicts: Vec<String>,
     tg: tgproxy::TgStatus,
+    stats: config::Stats,
+    availability: Vec<bool>,
+    network: netmon::Network,
+    app_version: String,
+    compact: bool,
 }
 
 fn now_secs() -> u64 {
@@ -88,7 +101,7 @@ fn strategies_for(cfg: &Config) -> Vec<Strategy> {
     list
 }
 
-async fn runtime_now(state: &AppState) -> Runtime {
+async fn runtime_now(state: &State<'_, AppState>) -> Runtime {
     let (service_installed, service_state) = diag::service_info(SERVICE_NAME).await;
     let service_running = service_state.as_deref() == Some("RUNNING");
     let client = state.host.try_lock().ok().and_then(|g| g.as_ref().cloned());
@@ -152,6 +165,11 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
         logs,
         conflicts,
         tg,
+        stats: state.cfg.0.lock().unwrap().stats.clone(),
+        availability: state.availability.lock().unwrap().clone(),
+        network: state.network.lock().unwrap().clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        compact: *state.compact.lock().unwrap(),
     })
 }
 
@@ -198,6 +216,25 @@ async fn engine_install(
     }
 }
 
+/// Re-registers the global hotkey according to the current config.
+fn apply_hotkey(app: &AppHandle) {
+    let (enabled, combo) = app
+        .try_state::<AppState>()
+        .map(|s| {
+            let cfg = s.cfg.0.lock().unwrap();
+            (cfg.hotkey_enabled, cfg.hotkey.clone())
+        })
+        .unwrap_or((false, String::new()));
+
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    if enabled {
+        if let Ok(shortcut) = combo.trim().parse::<Shortcut>() {
+            let _ = gs.register(shortcut);
+        }
+    }
+}
+
 #[tauri::command]
 async fn set_config(
     app: AppHandle,
@@ -227,6 +264,9 @@ async fn set_config(
     {
         refresh_tray(&app);
     }
+    if cfg.hotkey_enabled != prev.hotkey_enabled || cfg.hotkey != prev.hotkey {
+        apply_hotkey(&app);
+    }
 
     // A new port or secret only takes effect after the proxy restarts.
     if (cfg.tg_port != prev.tg_port || cfg.tg_secret != prev.tg_secret)
@@ -237,13 +277,37 @@ async fn set_config(
     Ok(cfg)
 }
 
-#[tauri::command]
-async fn start_bypass(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    mode: String,
-) -> Result<Runtime, String> {
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    let enabled = app
+        .try_state::<AppState>()
+        .map(|s| s.cfg.0.lock().unwrap().notifications)
+        .unwrap_or(false);
+    if !enabled {
+        return;
+    }
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+fn accumulate_uptime(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let since = state.started_at.lock().unwrap().take();
+    if let Some(since) = since {
+        let secs = now_secs().saturating_sub(since);
+        let mut cfg = state.cfg.0.lock().unwrap();
+        cfg.stats.total_seconds = cfg.stats.total_seconds.saturating_add(secs);
+        config::save(&cfg);
+    }
+}
+
+fn bump_stats(app: &AppHandle, f: impl FnOnce(&mut config::Stats)) {
+    let state = app.state::<AppState>();
+    let mut cfg = state.cfg.0.lock().unwrap();
+    f(&mut cfg.stats);
+    config::save(&cfg);
+}
+
+async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime, String> {
+    let state = app.state::<AppState>();
     let (exe, cwd) = autotune::winws_paths().ok_or("Движок не установлен — скачайте его")?;
     let cfg = { state.cfg.0.lock().unwrap().clone() };
     let strategies = strategies_for(&cfg);
@@ -253,7 +317,7 @@ async fn start_bypass(
         .cloned()
         .ok_or("Стратегия не найдена")?;
 
-    let client = host::ensure(&app).await?;
+    let client = host::ensure(app).await?;
     *state.host.lock().await = Some(client.clone());
 
     if mode == "service" {
@@ -289,6 +353,7 @@ async fn start_bypass(
 
     *state.started_at.lock().unwrap() = Some(now_secs());
     *state.active_strategy.lock().unwrap() = Some(chosen.id.clone());
+    bump_stats(app, |s| s.starts = s.starts.saturating_add(1));
 
     let mut cfg = cfg;
     cfg.selected_strategy = Some(chosen.id);
@@ -296,20 +361,21 @@ async fn start_bypass(
     config::save(&cfg);
     *state.cfg.0.lock().unwrap() = cfg;
 
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let rt = runtime_now(&state).await;
-    let _ = app.emit("runtime", &rt);
+    let _ = app.emit("runtime-changed", ());
     if !rt.running {
-        return Err(
-            "winws.exe остановился сразу после запуска — причина в разделе «Журнал»".into(),
-        );
+        let msg = "winws.exe остановился сразу после запуска — причина в разделе «Журнал»";
+        notify(app, "Zapret Nova", "Не удалось запустить обход");
+        return Err(msg.into());
     }
-    refresh_tray(&app);
+    refresh_tray(app);
+    notify(app, "Zapret Nova", "Обход включён");
     Ok(rt)
 }
 
-#[tauri::command]
-async fn stop_bypass(app: AppHandle, state: State<'_, AppState>) -> Result<Runtime, String> {
+async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
+    let state = app.state::<AppState>();
     if let Some(client) = state.host.lock().await.clone() {
         let _ = client
             .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
@@ -319,20 +385,54 @@ async fn stop_bypass(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
         // No privileged helper yet: try stopping a service registered earlier.
         let (installed, _) = diag::service_info(SERVICE_NAME).await;
         if installed {
-            let client = host::ensure(&app).await?;
+            let client = host::ensure(app).await?;
             *state.host.lock().await = Some(client.clone());
             let _ = client
                 .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
                 .await;
         }
     }
+    accumulate_uptime(app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let rt = runtime_now(&state).await;
-    let _ = app.emit("runtime", &rt);
-    refresh_tray(&app);
+    let _ = app.emit("runtime-changed", ());
+    refresh_tray(app);
+    notify(app, "Zapret Nova", "Обход выключен");
     Ok(rt)
+}
+
+async fn toggle_impl(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let rt = runtime_now(&state).await;
+    if rt.running {
+        let _ = stop_impl(app).await;
+    } else {
+        let cfg = state.cfg.0.lock().unwrap().clone();
+        let id = cfg
+            .selected_strategy
+            .clone()
+            .or_else(|| strategies_for(&cfg).first().map(|s| s.id.clone()));
+        if let Some(id) = id {
+            let _ = start_impl(app, id, cfg.mode).await;
+        }
+    }
+}
+
+#[tauri::command]
+async fn start_bypass(
+    app: AppHandle,
+    _state: State<'_, AppState>,
+    id: String,
+    mode: String,
+) -> Result<Runtime, String> {
+    start_impl(&app, id, mode).await
+}
+
+#[tauri::command]
+async fn stop_bypass(app: AppHandle, _state: State<'_, AppState>) -> Result<Runtime, String> {
+    stop_impl(&app).await
 }
 
 /// Force-stops every winws.exe process and removes the Windows service.
@@ -353,10 +453,12 @@ async fn force_cleanup(app: AppHandle, state: State<'_, AppState>) -> Result<Run
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
+    accumulate_uptime(&app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let rt = runtime_now(&state).await;
+    refresh_tray(&app);
     let _ = app.emit("runtime-changed", ());
     Ok(rt)
 }
@@ -404,7 +506,9 @@ async fn run_tune(
         cfg.last_tune = Some(report.clone());
         config::save(&cfg);
         *state.cfg.0.lock().unwrap() = cfg;
+        refresh_tray(&app);
     }
+    accumulate_uptime(&app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
     result
@@ -457,6 +561,35 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// Small coloured dot for the notification area: green when the bypass is on,
+/// grey when it is off and amber while something is in progress.
+fn status_icon(running: bool, busy: bool) -> Image<'static> {
+    let mut rgba = vec![0u8; 32 * 32 * 4];
+    let (r, g, b) = if busy {
+        (245u8, 158u8, 11u8)
+    } else if running {
+        (61u8, 220u8, 132u8)
+    } else {
+        (120u8, 128u8, 140u8)
+    };
+    for y in 0..32u32 {
+        for x in 0..32u32 {
+            let dx = x as f32 + 0.5 - 16.0;
+            let dy = y as f32 + 0.5 - 16.0;
+            let d2 = dx * dx + dy * dy;
+            if d2 <= 13.5 * 13.5 {
+                let alpha = if d2 > 12.0 * 12.0 { 170 } else { 255 };
+                let idx = ((y * 32 + x) * 4) as usize;
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = alpha;
+            }
+        }
+    }
+    Image::new_owned(rgba, 32, 32)
+}
+
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let cfg = state.cfg.0.lock().unwrap().clone();
@@ -479,6 +612,13 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Start bypass"
     };
     let toggle = MenuItem::with_id(app, "tray-toggle", toggle_label, true, None::<&str>)?;
+    let compact = MenuItem::with_id(
+        app,
+        "tray-compact",
+        if ru { "Компактный режим" } else { "Compact mode" },
+        true,
+        None::<&str>,
+    )?;
     let tg = MenuItem::with_id(
         app,
         "tray-tg",
@@ -521,13 +661,41 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &refs,
     )?;
 
-    Menu::with_items(app, &[&show, &toggle, &tg, &submenu, &separator, &quit])
+    Menu::with_items(
+        app,
+        &[&show, &toggle, &compact, &tg, &submenu, &separator, &quit],
+    )
 }
 
 fn refresh_tray(app: &AppHandle) {
     if let Ok(menu) = tray_menu(app) {
         if let Some(tray) = app.tray_by_id("main") {
             let _ = tray.set_menu(Some(menu));
+
+            let (running, busy) = app
+                .try_state::<AppState>()
+                .map(|s| {
+                    (
+                        s.active_strategy.lock().unwrap().is_some(),
+                        s.busy.lock().unwrap().is_some(),
+                    )
+                })
+                .unwrap_or((false, false));
+            let ru = app
+                .try_state::<AppState>()
+                .map(|s| s.cfg.0.lock().unwrap().locale != "en")
+                .unwrap_or(true);
+            let tip = if busy {
+                if ru { "Zapret Nova — выполняется…" } else { "Zapret Nova — working…" }
+            } else if running {
+                if ru { "Zapret Nova — обход включён" } else { "Zapret Nova — bypass on" }
+            } else if ru {
+                "Zapret Nova — обход выключен"
+            } else {
+                "Zapret Nova — bypass off"
+            };
+            let _ = tray.set_icon(Some(status_icon(running, busy)));
+            let _ = tray.set_tooltip(Some(tip));
         }
     }
 }
@@ -535,6 +703,13 @@ fn refresh_tray(app: &AppHandle) {
 fn on_tray_menu(app: &AppHandle, id: &str) {
     match id {
         "tray-show" => show_main(app),
+        "tray-compact" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<AppState>();
+                let _ = set_compact_inner(&app, &state, true);
+            });
+        }
         "tray-tg" => {
             show_main(app);
             let _ = app.emit("goto-tab", "telegram");
@@ -549,22 +724,7 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
         "tray-toggle" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let state = app.state::<AppState>();
-                let rt = runtime_now(&state).await;
-                if rt.running {
-                    let _ = stop_bypass(app.clone(), app.state::<AppState>()).await;
-                } else {
-                    let cfg = state.cfg.0.lock().unwrap().clone();
-                    let id = cfg
-                        .selected_strategy
-                        .clone()
-                        .or_else(|| strategies_for(&cfg).first().map(|s| s.id.clone()));
-                    if let Some(id) = id {
-                        let _ =
-                            start_bypass(app.clone(), app.state::<AppState>(), id, cfg.mode).await;
-                    }
-                }
-                refresh_tray(&app);
+                toggle_impl(&app).await;
             });
         }
         _ => {
@@ -579,13 +739,7 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
                     config::save(&cfg);
                     *state.cfg.0.lock().unwrap() = cfg.clone();
                     if was_running {
-                        let _ = start_bypass(
-                            app.clone(),
-                            app.state::<AppState>(),
-                            strat_id,
-                            cfg.mode,
-                        )
-                        .await;
+                        let _ = start_impl(&app, strat_id, cfg.mode).await;
                     }
                     refresh_tray(&app);
                 });
@@ -752,8 +906,7 @@ async fn test_strategy(
     let report = result?;
     if was_running {
         if let Some(prev) = previous {
-            let _ = start_bypass(app.clone(), app.state::<AppState>(), prev, cfg.mode.clone())
-                .await;
+            let _ = start_impl(&app, prev, cfg.mode.clone()).await;
         }
     }
     report
@@ -937,7 +1090,7 @@ async fn shutdown(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         if let Some(client) = state.host.lock().await.clone() {
             let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
+                Duration::from_secs(3),
                 client.call(serde_json::json!({ "cmd": "exit" })),
             )
             .await;
@@ -966,6 +1119,280 @@ async fn hide_window(app: AppHandle) -> Result<(), String> {
         let _ = w.hide();
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Compact mode
+// ---------------------------------------------------------------------------
+
+fn set_compact_inner(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    on: bool,
+) -> Result<(), String> {
+    let Some(w) = app.get_webview_window("main") else {
+        return Err("окно не найдено".into());
+    };
+    if on {
+        let _ = w.set_resizable(false);
+        let _ = w.set_min_size(Some(tauri::Size::Logical(LogicalSize::new(360.0, 150.0))));
+        let _ = w.set_size(tauri::Size::Logical(LogicalSize::new(460.0, 210.0)));
+        let _ = w.set_always_on_top(true);
+    } else {
+        let _ = w.set_resizable(true);
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_min_size(Some(tauri::Size::Logical(LogicalSize::new(900.0, 640.0))));
+        let _ = w.set_size(tauri::Size::Logical(LogicalSize::new(1200.0, 820.0)));
+        let _ = w.center();
+    }
+    *state.compact.lock().unwrap() = on;
+    let _ = app.emit("compact-changed", on);
+    refresh_tray(app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_compact(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    set_compact_inner(&app, &state, on)
+}
+
+// ---------------------------------------------------------------------------
+// Maintenance extras: diagnostics export, config backup, Discord cache
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn export_diagnostics(state: State<'_, AppState>) -> Result<String, String> {
+    use std::fmt::Write as _;
+
+    let custom = state.cfg.0.lock().unwrap().custom_sites.clone();
+    let cfg = state.cfg.0.lock().unwrap().clone();
+    let checks = diag::run_all(&custom).await;
+    let logs = state.logs.lock().unwrap().clone();
+
+    let mut out = String::new();
+    let _ = writeln!(out, "Zapret Nova {} — отчёт диагностики", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(out, "Создан: {}", now_secs());
+    let _ = writeln!(out, "ОС: {}", std::env::consts::OS);
+    let _ = writeln!(out, "Режим: {}", cfg.mode);
+    let _ = writeln!(out, "Стратегия: {:?}", cfg.selected_strategy);
+    let _ = writeln!(out, "Тема: {}", cfg.theme);
+    let _ = writeln!(out, "IPSet: {}\n", cfg.ipset_enabled);
+    for c in &checks {
+        let _ = writeln!(out, "[{}] {}", c.level, c.id);
+        let _ = writeln!(out, "    {}", serde_json::to_string(&c.data).unwrap_or_default());
+    }
+    let _ = writeln!(out, "\n--- журнал (последние {} строк) ---", logs.len().min(300));
+    for line in logs.iter().rev().take(300).rev() {
+        let _ = writeln!(out, "{line}");
+    }
+
+    let path = paths::exports_dir().join(format!("diagnostics-{}.txt", now_secs()));
+    std::fs::write(&path, out).map_err(|e| format!("Не удалось сохранить отчёт: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn config_export() -> Result<String, String> {
+    let cfg = config::load();
+    let text = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    let path = paths::exports_dir().join(format!("zapret-nova-config-{}.json", now_secs()));
+    std::fs::write(&path, text).map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+fn pick_file(filter: &str, title: &str) -> Result<Option<String>, String> {
+    let script = format!(
+        r#"Add-Type -AssemblyName System.Windows.Forms | Out-Null
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Filter = '{filter}'
+$d.Title = '{title}'
+if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $d.FileName }}"#
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Не удалось открыть диалог: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok(if text.is_empty() { None } else { Some(text) })
+}
+
+#[tauri::command]
+async fn config_import(app: AppHandle, state: State<'_, AppState>) -> Result<Config, String> {
+    let Some(path) = pick_file(
+        "Zapret Nova config (*.json)|*.json|All files (*.*)|*.*",
+        "Zapret Nova: выберите файл настроек",
+    )?
+    else {
+        return Err("Импорт отменён".into());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut cfg: Config = serde_json::from_str(&text).map_err(|e| format!("Плохой файл: {e}"))?;
+    cfg.normalize();
+    config::save(&cfg);
+    *state.cfg.0.lock().unwrap() = cfg.clone();
+    let _ = autostart::sync(cfg.run_at_login);
+    apply_hotkey(&app);
+    refresh_tray(&app);
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn config_reset(app: AppHandle, state: State<'_, AppState>) -> Result<Config, String> {
+    let locale = state.cfg.0.lock().unwrap().locale.clone();
+    let mut cfg = Config::default();
+    cfg.locale = locale;
+    cfg.normalize();
+    config::save(&cfg);
+    *state.cfg.0.lock().unwrap() = cfg.clone();
+    let _ = autostart::sync(cfg.run_at_login);
+    apply_hotkey(&app);
+    refresh_tray(&app);
+    Ok(cfg)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanResult {
+    freed_bytes: u64,
+    removed: u64,
+}
+
+#[tauri::command]
+fn discord_clean() -> Result<CleanResult, String> {
+    let (freed_bytes, removed) = netmon::clean_discord_cache()?;
+    Ok(CleanResult {
+        freed_bytes,
+        removed,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Self-update
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn app_update_check() -> Result<update::AppRelease, String> {
+    update::check().await
+}
+
+#[tauri::command]
+async fn app_update_install(app: AppHandle, url: String, name: String) -> Result<String, String> {
+    let path = update::download(&url, &name).await?;
+    if name.to_ascii_lowercase().ends_with("-setup.exe") {
+        update::run_installer(&path, true)?;
+        shutdown(&app).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        app.exit(0);
+    } else {
+        let arg = format!("/select,{}", path.to_string_lossy());
+        let _ = std::process::Command::new("explorer").arg(arg).spawn();
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn notify_test(app: AppHandle) {
+    let _ = app
+        .notification()
+        .builder()
+        .title("Zapret Nova")
+        .body("Уведомления работают")
+        .show();
+}
+
+#[tauri::command]
+async fn current_network() -> Result<netmon::Network, String> {
+    Ok(netmon::current().await)
+}
+
+// ---------------------------------------------------------------------------
+// Watchdog helpers
+// ---------------------------------------------------------------------------
+
+/// Next strategy in the auto-tune ranking after `current`.
+fn next_ranked_strategy(cfg: &Config, current: &str) -> Option<String> {
+    let report = cfg.last_tune.as_ref()?;
+    let mut results = report.results.clone();
+    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    let ids: Vec<String> = results
+        .into_iter()
+        .filter(|r| r.score > 0.0 && !r.id.is_empty())
+        .map(|r| r.id)
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let pos = ids.iter().position(|id| id == current).unwrap_or(0);
+    ids.get(pos + 1)
+        .cloned()
+        .or_else(|| ids.first().cloned().filter(|id| id != current))
+}
+
+async fn watchdog_step(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let cfg = state.cfg.0.lock().unwrap().clone();
+    if !cfg.watchdog_enabled {
+        return;
+    }
+    if state.busy.lock().unwrap().is_some() {
+        return;
+    }
+    let rt = runtime_now(&state).await;
+    if !rt.running {
+        return;
+    }
+    let (ok, total) = netmon::reachability().await;
+    if ok > 0 {
+        return;
+    }
+
+    let now = now_secs();
+    bump_stats(app, |s| {
+        s.outages = s.outages.saturating_add(1);
+        s.last_outage = Some(now);
+    });
+    let _ = app.emit(
+        "watchdog-event",
+        serde_json::json!({ "phase": "outage", "ok": ok, "total": total }),
+    );
+    notify(
+        app,
+        "Zapret Nova",
+        "Сайты недоступны — перезапускаю обход",
+    );
+
+    let mode = if rt.mode == "service" { "service" } else { "host" }.to_string();
+    let current = rt
+        .strategy
+        .clone()
+        .or_else(|| cfg.selected_strategy.clone());
+    let Some(current) = current else {
+        return;
+    };
+
+    let _ = stop_impl(app).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let _ = start_impl(app, current.clone(), mode.clone()).await;
+    bump_stats(app, |s| s.restarts = s.restarts.saturating_add(1));
+    let _ = app.emit(
+        "watchdog-event",
+        serde_json::json!({ "phase": "restart", "strategy": current }),
+    );
+
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let (ok2, _) = netmon::reachability().await;
+    if ok2 == 0 && cfg.watchdog_switch {
+        if let Some(next) = next_ranked_strategy(&cfg, &current) {
+            let _ = start_impl(app, next.clone(), mode).await;
+            bump_stats(app, |s| s.restarts = s.restarts.saturating_add(1));
+            let _ = app.emit(
+                "watchdog-event",
+                serde_json::json!({ "phase": "switch", "strategy": next }),
+            );
+        }
+    }
 }
 
 pub fn selftest() {
@@ -1022,6 +1449,19 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            toggle_impl(&app).await;
+                        });
+                    }
+                })
+                .build(),
+        )
         .manage(AppState {
             cfg: config::ConfigState(Mutex::new(cfg.clone())),
             host: tokio::sync::Mutex::new(None),
@@ -1031,6 +1471,9 @@ pub fn run() {
             started_at: Mutex::new(None),
             active_strategy: Mutex::new(None),
             conflicts: Mutex::new(Vec::new()),
+            availability: Mutex::new(Vec::new()),
+            network: Mutex::new(netmon::Network::default()),
+            compact: Mutex::new(false),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1055,6 +1498,7 @@ pub fn run() {
             }
             let _ = builder.build(app);
             refresh_tray(&handle);
+            apply_hotkey(&handle);
 
             // Keep a mirror of engine log lines for late-joining UI.
             let listener_handle = handle.clone();
@@ -1084,7 +1528,110 @@ pub fn run() {
                     if let Some(state) = conflict_handle.try_state::<AppState>() {
                         *state.conflicts.lock().unwrap() = items;
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+                    tokio::time::sleep(Duration::from_secs(45)).await;
+                }
+            });
+
+            // Connectivity history for the status sparkline and the watchdog.
+            let monitor_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let (ok, total) = netmon::reachability().await;
+                    let net = netmon::current().await;
+                    if let Some(state) = monitor_handle.try_state::<AppState>() {
+                        {
+                            let mut history = state.availability.lock().unwrap();
+                            history.push(total > 0 && ok > 0);
+                            if history.len() > 60 {
+                                let extra = history.len() - 60;
+                                history.drain(0..extra);
+                            }
+                        }
+                        *state.network.lock().unwrap() = net;
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            });
+
+            // Watchdog: restarts the bypass when the connection dies.
+            let watchdog_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last_probe = 0u64;
+                let mut last_action = 0u64;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let interval = watchdog_handle
+                        .try_state::<AppState>()
+                        .map(|s| s.cfg.0.lock().unwrap().watchdog_interval as u64)
+                        .unwrap_or(30);
+                    let now = now_secs();
+                    if now < last_probe.saturating_add(interval) {
+                        continue;
+                    }
+                    last_probe = now;
+
+                    let running = {
+                        let state = watchdog_handle.state::<AppState>();
+                        let cfg_enabled = state.cfg.0.lock().unwrap().watchdog_enabled;
+                        if !cfg_enabled {
+                            false
+                        } else if state.busy.lock().unwrap().is_some() {
+                            false
+                        } else {
+                            runtime_now(&state).await.running
+                        }
+                    };
+                    if !running {
+                        continue;
+                    }
+                    let (ok, _) = netmon::reachability().await;
+                    if ok > 0 {
+                        continue;
+                    }
+                    if now < last_action.saturating_add(60) {
+                        continue;
+                    }
+                    last_action = now;
+                    watchdog_step(&watchdog_handle).await;
+                }
+            });
+
+            // Network profiles: switch the strategy when the Wi-Fi/subnet changes.
+            let net_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last_label = String::new();
+                loop {
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    let net = netmon::current().await;
+                    if net.label == "—" || net.label == last_label {
+                        continue;
+                    }
+                    last_label = net.label.clone();
+                    let state = net_handle.state::<AppState>();
+                    *state.network.lock().unwrap() = net.clone();
+                    let cfg = state.cfg.0.lock().unwrap().clone();
+                    let Some(profile) = cfg
+                        .network_profiles
+                        .iter()
+                        .find(|p| p.enabled && p.matches(net.ssid.as_deref(), net.subnet.as_deref()))
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    let rt = runtime_now(&state).await;
+                    if !rt.running || state.busy.lock().unwrap().is_some() {
+                        continue;
+                    }
+                    if rt.strategy.as_deref() == Some(profile.strategy.as_str()) {
+                        continue;
+                    }
+                    let mode = if rt.mode == "service" { "service" } else { "host" }.to_string();
+                    let _ = start_impl(&net_handle, profile.strategy.clone(), mode).await;
+                    notify(
+                        &net_handle,
+                        "Zapret Nova",
+                        &format!("Сеть «{}»: включена стратегия профиля", net.label),
+                    );
                 }
             });
 
@@ -1092,7 +1639,7 @@ pub fn run() {
             if cfg.tg_enabled {
                 let tg_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
                     if let Some(state) = tg_handle.try_state::<AppState>() {
                         let cfg = state.cfg.0.lock().unwrap().clone();
                         let _ = tgproxy::start(&cfg).await;
@@ -1112,6 +1659,26 @@ pub fn run() {
                     }
                 }
             }
+
+            // Detect a bypass that survived an app restart (service mode).
+            let detect_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                if let Some(state) = detect_handle.try_state::<AppState>() {
+                    let rt = runtime_now(&state).await;
+                    if rt.running {
+                        let cfg = state.cfg.0.lock().unwrap().clone();
+                        if state.active_strategy.lock().unwrap().is_none() {
+                            *state.active_strategy.lock().unwrap() =
+                                rt.strategy.clone().or(cfg.selected_strategy.clone());
+                        }
+                        if state.started_at.lock().unwrap().is_none() {
+                            *state.started_at.lock().unwrap() = Some(now_secs());
+                        }
+                        refresh_tray(&detect_handle);
+                    }
+                }
+            });
 
             let _ = autostart::sync(cfg.run_at_login);
 
@@ -1154,6 +1721,7 @@ pub fn run() {
             stop_bypass,
             force_cleanup,
             run_diagnostics,
+            export_diagnostics,
             run_tune,
             cancel_tune,
             last_tune_result,
@@ -1164,6 +1732,7 @@ pub fn run() {
             quit_app,
             reconnect_host,
             hide_window,
+            set_compact,
             hosts_read,
             hosts_save,
             hosts_backup,
@@ -1179,7 +1748,15 @@ pub fn run() {
             tg_logs,
             tg_regen_secret,
             copy_text,
-            open_link
+            open_link,
+            config_export,
+            config_import,
+            config_reset,
+            discord_clean,
+            app_update_check,
+            app_update_install,
+            notify_test,
+            current_network
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Dict } from "../i18n";
+import { api } from "../api";
 import type { DiagCheck } from "../types";
 import { Icon } from "../components/Icon";
 import { CheckIcon, Spinner } from "../components/Ui";
@@ -9,6 +10,7 @@ type Props = {
   checks: DiagCheck[] | null;
   running: boolean;
   onRun: () => void;
+  onToast: (kind: "ok" | "err", text: string) => void;
 };
 
 function detail(id: string, data: Record<string, any>, t: Dict): string {
@@ -104,8 +106,22 @@ function hint(id: string, data: Record<string, any>, t: Dict): string | null {
   }
 }
 
-export function DiagnosticsView({ t, checks, running, onRun }: Props) {
+export function DiagnosticsView({ t, checks, running, onRun, onToast }: Props) {
   const issues = checks?.filter((c) => c.level === "warn" || c.level === "error").length ?? 0;
+  const [exporting, setExporting] = useState(false);
+
+  const exportReport = async () => {
+    setExporting(true);
+    try {
+      const path = await api.exportDiagnostics();
+      onToast("ok", `${t.maint.exported} · ${path.split(/[\\/]/).pop() ?? path}`);
+      await api.openFolder("exports");
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // First visit: show results straight away instead of an empty screen.
   useEffect(() => {
@@ -119,6 +135,12 @@ export function DiagnosticsView({ t, checks, running, onRun }: Props) {
           {running ? <Spinner /> : <Icon name="stethoscope" size={15} />}
           {running ? t.diag.running : t.diag.run}
         </button>
+        {checks && (
+          <button className="btn" onClick={exportReport} disabled={exporting}>
+            {exporting ? <Spinner /> : <Icon name="download" size={15} />}
+            {t.maint.exportDiag}
+          </button>
+        )}
         {checks && (
           <span className={`pill ${issues ? "warn" : "ok"}`} style={{ marginLeft: "auto" }}>
             {issues ? t.diag.issuesCount.replace("{n}", String(issues)) : t.diag.noIssues}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Dict } from "../i18n";
-import type { Release, Snapshot } from "../types";
+import type { AppRelease, Release, Snapshot } from "../types";
 import { Icon } from "../components/Icon";
 import { Pill, Spinner, formatUptime } from "../components/Ui";
 
@@ -14,9 +14,13 @@ type Props = {
   toggling: boolean;
   hostLost: boolean;
   conflicts: string[];
+  appRelease: AppRelease | null;
+  appUpdating: boolean;
   onToggle: () => void;
   onInstall: () => void;
   onCheckUpdate: () => void;
+  onFileDiag: () => void;
+  onAppUpdate: () => void;
   onReconnect: () => void;
   onGo: (tab: string) => void;
 };
@@ -31,13 +35,17 @@ export function StatusView({
   toggling,
   hostLost,
   conflicts,
+  appRelease,
+  appUpdating,
   onToggle,
   onInstall,
   onCheckUpdate,
+  onFileDiag,
+  onAppUpdate,
   onReconnect,
   onGo,
 }: Props) {
-  const { runtime, engine, config, strategies } = snap;
+  const { runtime, engine, config, strategies, stats, availability, network } = snap;
   const [now, setNow] = useState(Date.now() / 1000);
 
   useEffect(() => {
@@ -49,6 +57,8 @@ export function StatusView({
   const active = strategies.find((s) => s.id === (runtime.strategy ?? config.selectedStrategy));
   const outdated = !!(engine.version && latest && latest.version !== engine.version);
   const canStart = engine.installed && strategies.length > 0;
+  const totalUptime = stats.totalSeconds + (runtime.running ? uptime : 0);
+  const hasFailures = stats.outages > 0;
 
   return (
     <div className="status-grid">
@@ -153,6 +163,22 @@ export function StatusView({
       </section>
 
       <div className="side-col">
+        {appRelease && (
+          <div className="banner info">
+            <Icon name="download" />
+            <div>
+              <b>{t.updates.bannerTitle}</b>
+              {t.updates.available.replace("{v}", appRelease.version)}
+              <div className="banner-actions">
+                <button className="btn primary sm" onClick={onAppUpdate} disabled={appUpdating}>
+                  {appUpdating ? <Spinner /> : <Icon name="download" size={15} />}
+                  {appUpdating ? t.updates.downloading : t.updates.install}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {conflicts.length > 0 && (
           <div className="banner warn">
             <Icon name="alert" />
@@ -168,6 +194,59 @@ export function StatusView({
             </div>
           </div>
         )}
+
+        <div className="card">
+          <div className="card-title">
+            <Icon name="activity" size={16} />
+            {t.stats.title}
+            <span style={{ marginLeft: "auto" }}>
+              <Pill kind={hasFailures ? "warn" : "ok"}>
+                {hasFailures ? `${stats.outages} ${t.stats.outages.toLowerCase()}` : t.stats.noOutages}
+              </Pill>
+            </span>
+          </div>
+          <div className="stat-grid">
+            <div className="stat">
+              <div className="metric-label">{t.stats.total}</div>
+              <div className="stat-value">{totalUptime > 0 ? formatUptime(totalUptime) : "—"}</div>
+            </div>
+            <div className="stat">
+              <div className="metric-label">{t.stats.starts}</div>
+              <div className="stat-value">{stats.starts}</div>
+            </div>
+            <div className="stat">
+              <div className="metric-label">{t.stats.restarts}</div>
+              <div className="stat-value">{stats.restarts}</div>
+            </div>
+            <div className="stat">
+              <div className="metric-label">{t.stats.outages}</div>
+              <div className="stat-value">{stats.outages}</div>
+            </div>
+          </div>
+          <div className="spark-head">
+            <span>{t.stats.availability}</span>
+            <span className="mono">{network.label}</span>
+          </div>
+          <div className="spark">
+            {availability.length === 0 ? (
+              <span className="field-hint">{t.common.loading}</span>
+            ) : (
+              availability.map((ok, i) => (
+                <i key={i} className={ok ? "ok" : "fail"} title={ok ? t.common.yes : t.common.no} />
+              ))
+            )}
+          </div>
+          {stats.lastOutage && (
+            <div className="field-hint" style={{ marginTop: 8 }}>
+              {t.stats.lastOutage}:{" "}
+              {new Date(stats.lastOutage * 1000).toLocaleString()}
+            </div>
+          )}
+          <button className="btn sm block" style={{ marginTop: 12 }} onClick={onFileDiag}>
+            <Icon name="stethoscope" size={14} />
+            {t.diag.title}
+          </button>
+        </div>
 
         <div className="card engine-card">
           <div className="card-title">

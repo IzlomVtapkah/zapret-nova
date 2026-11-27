@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build app and NSIS installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Zapret Nova ${{ github.ref_name }}"
+          releaseBody: |
+            Release notes: see the commit history for this version.
+
+            **Downloads**
+            - `Zapret.Nova_*_x64-setup.exe` — installer (recommended)
+            - `Zapret.Nova_*_x64_portable.exe` — portable build, no installation
+
+            This build is not code-signed, so Windows SmartScreen may warn about an unknown publisher.
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis
+
+      - name: Prepare portable build
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $src = "src-tauri/target/release/zapret-nova.exe"
+          $dst = "Zapret.Nova_${version}_x64_portable.exe"
+          Copy-Item $src $dst
+          "PORTABLE=$dst" >> $env:GITHUB_ENV
+
+      - name: Upload portable build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ github.ref_name }} $env:PORTABLE --clobber

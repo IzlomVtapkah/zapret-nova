@@ -1,5 +1,28 @@
-export type Locale = "ru" | "en";
-export type Theme = "dark" | "light";
+export type Locale = "ru" | "en" | "uk";
+export type Theme = "dark" | "light" | "system";
+
+export interface NetworkProfile {
+  id: string;
+  name: string;
+  ssid: string;
+  subnet: string;
+  strategy: string;
+  enabled: boolean;
+}
+
+export interface Stats {
+  totalSeconds: number;
+  starts: number;
+  restarts: number;
+  outages: number;
+  lastOutage: number | null;
+}
+
+export interface Network {
+  ssid: string | null;
+  subnet: string | null;
+  label: string;
+}
 
 export interface Config {
   locale: Locale;
@@ -19,6 +42,14 @@ export interface Config {
   tgSecret: string;
   themingAccent: string;
   lastTune: TuneReport | null;
+  hotkeyEnabled: boolean;
+  hotkey: string;
+  notifications: boolean;
+  watchdogEnabled: boolean;
+  watchdogInterval: number;
+  watchdogSwitch: boolean;
+  networkProfiles: NetworkProfile[];
+  stats: Stats;
 }
 
 export interface TgStatus {
@@ -77,6 +108,11 @@ export interface Snapshot {
   logs: string[];
   conflicts: string[];
   tg: TgStatus;
+  stats: Stats;
+  availability: boolean[];
+  network: Network;
+  appVersion: string;
+  compact: boolean;
 }
 
 export interface Probe {
@@ -123,6 +159,22 @@ export interface Release {
   size: number;
   published: string;
   notes: string;
+}
+
+export interface AppRelease {
+  version: string;
+  name: string;
+  url: string;
+  size: number;
+  notes: string;
+  published: string;
+  current: string;
+  available: boolean;
+}
+
+export interface CleanResult {
+  freedBytes: number;
+  removed: number;
 }
 
 export interface TuneProgress {

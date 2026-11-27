@@ -1129,3 +1129,140 @@ textarea.input {
   color: var(--muted);
   pointer-events: none;
 }
+
+/* ---------------- Statistics ---------------- */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.stat {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+:root[data-theme="light"] .stat {
+  background: var(--panel-2);
+}
+.stat-value {
+  font-size: 17px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.spark-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 26px;
+  margin-top: 6px;
+}
+.spark i {
+  flex: 1;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--panel-3);
+}
+.spark i.ok {
+  background: var(--ok);
+  opacity: 0.85;
+}
+.spark i.fail {
+  background: var(--err);
+  opacity: 0.8;
+  height: 45%;
+}
+
+/* ---------------- Network profiles ---------------- */
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.profile-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+:root[data-theme="light"] .profile-row {
+  background: var(--panel-2);
+}
+.profile-main {
+  min-width: 0;
+}
+.profile-net {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .profile-row {
+    grid-template-columns: 1fr auto;
+  }
+  .profile-row select {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---------------- Compact mode ---------------- */
+.compact {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  overflow: hidden;
+}
+.compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.compact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+.compact-strategy {
+  font-size: 13px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact-uptime {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.compact-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+.compact-actions .btn {
+  flex: 1;
+}

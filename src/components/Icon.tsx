@@ -31,6 +31,8 @@ const paths: Record<string, string> = {
   shield: "M12 3 5 6v6c0 4.2 2.9 7.7 7 9 4.1-1.3 7-4.8 7-9V6l-7-3Z",
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z",
   activity: "M3 12h4l3 8 4-16 3 8h4",
+  minimize: "M5 12h14",
+  maximize: "M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3",
 };
 
 export function Icon({ name, size = 18, className }: Props) {

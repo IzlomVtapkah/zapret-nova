@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AppRelease,
+  CleanResult,
   Config,
   DiagCheck,
+  Network,
   Release,
   Runtime,
   Snapshot,
@@ -21,6 +24,7 @@ export const api = {
   stop: () => invoke<Runtime>("stop_bypass"),
   forceCleanup: () => invoke<Runtime>("force_cleanup"),
   diagnostics: () => invoke<DiagCheck[]>("run_diagnostics"),
+  exportDiagnostics: () => invoke<string>("export_diagnostics"),
   tune: (ids: string[]) => invoke<TuneReport>("run_tune", { ids }),
   cancelTune: () => invoke<void>("cancel_tune"),
   lastTune: () => invoke<TuneReport | null>("last_tune_result"),
@@ -31,6 +35,7 @@ export const api = {
   clearLogs: () => invoke<void>("clear_logs"),
   quit: () => invoke<void>("quit_app"),
   hide: () => invoke<void>("hide_window"),
+  setCompact: (on: boolean) => invoke<void>("set_compact", { on }),
   reconnect: () => invoke<boolean>("reconnect_host"),
   hostsRead: () => invoke<{ ok: boolean; path?: string; text?: string; backup?: boolean; error?: string }>("hosts_read"),
   hostsSave: (text: string) =>
@@ -50,4 +55,13 @@ export const api = {
   tgRegenSecret: () => invoke<Config>("tg_regen_secret"),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
+  configExport: () => invoke<string>("config_export"),
+  configImport: () => invoke<Config>("config_import"),
+  configReset: () => invoke<Config>("config_reset"),
+  discordClean: () => invoke<CleanResult>("discord_clean"),
+  updateCheck: () => invoke<AppRelease>("app_update_check"),
+  updateInstall: (url: string, name: string) =>
+    invoke<string>("app_update_install", { url, name }),
+  notifyTest: () => invoke<void>("notify_test"),
+  currentNetwork: () => invoke<Network>("current_network"),
 };
