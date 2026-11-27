@@ -35,7 +35,7 @@
 попадут после проверки PR):
 
 ```powershell
-winget install --manifest packaging\winget
+winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.2.0
 ```
 
 **Нужно:** Windows 10/11 x64 и права администратора для включения обхода.
