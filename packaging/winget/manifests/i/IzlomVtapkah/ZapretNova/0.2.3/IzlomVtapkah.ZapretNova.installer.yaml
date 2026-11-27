@@ -1,0 +1,23 @@
+PackageIdentifier: IzlomVtapkah.ZapretNova
+PackageVersion: 0.2.3
+InstallerLocale: en-US
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+UpgradeBehavior: install
+ReleaseDate: 2026-11-27
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/download/v0.2.3/Zapret.Nova_0.2.3_x64-setup.exe
+    InstallerSha256: BDE07FB5389A51BDDDD49EACE57941A238AD54ED9FCC828F149A0918C93BD9AC
+ManifestType: installer
+ManifestVersion: 1.9.0

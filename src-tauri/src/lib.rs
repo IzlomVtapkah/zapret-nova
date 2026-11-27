@@ -1510,6 +1510,7 @@ pub fn selftest() {
 
 pub fn run() {
     let mut cfg = config::load();
+    engine::cleanup_stale();
     engine::ensure_user_lists();
 
     // The previous session closed to install an update: either the version

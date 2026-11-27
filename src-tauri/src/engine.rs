@@ -237,13 +237,26 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
     .await
     .map_err(|e| e.to_string())??;
 
-    let old = paths::data_root().join("engine.old");
-    let _ = std::fs::remove_dir_all(&old);
-    if engine.exists() {
-        std::fs::rename(&engine, &old).map_err(|e| format!("Не удалось заменить движок: {e}"))?;
+    // Move the previous tree aside under a unique name. A fixed `engine.old`
+    // breaks the *next* attempt: while a WinDivert driver still holds an old
+    // .sys open, the folder cannot be deleted, so the rename would fail onto an
+    // existing directory and leave the app with no engine at all.
+    let old = paths::data_root().join(format!("engine.old-{}", stamp()));
+    remove_tree_retry(&old);
+    let moved_old = if engine.exists() {
+        rename_retry(&engine, &old).map_err(|e| format!("Не удалось заменить движок: {e}"))?;
+        true
+    } else {
+        false
+    };
+    if let Err(e) = rename_retry(&staging, &engine) {
+        // Put the working engine back instead of leaving the user with none.
+        if moved_old {
+            let _ = std::fs::rename(&old, &engine);
+        }
+        return Err(format!("Не удалось установить движок: {e}"));
     }
-    std::fs::rename(&staging, &engine).map_err(|e| format!("Не удалось установить движок: {e}"))?;
-    let _ = std::fs::remove_dir_all(&old);
+    remove_tree_retry(&old);
     let _ = std::fs::remove_dir_all(&extract_dir);
     let _ = std::fs::remove_file(&zip_path);
     copy_user_lists(&backup_lists, &engine);
@@ -251,8 +264,66 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
 
     std::fs::write(paths::version_file(), &release.version).map_err(|e| e.to_string())?;
     ensure_user_lists();
+    if !paths::engine_bin().join("winws.exe").is_file() {
+        return Err("Движок установлен не полностью: нет bin/winws.exe".into());
+    }
     emit_stage(app, "done", &release.version);
     Ok(release)
+}
+
+fn stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Renames a path, retrying briefly: a driver still releasing its image or an
+/// antivirus scan can block the move for a moment.
+fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for _ in 0..6 {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "rename failed")))
+}
+
+/// Deletes a directory tree, retrying briefly: antivirus or a driver that is
+/// still unloading can hold a file open for a moment. A file that stays locked
+/// is simply left for `cleanup_stale` on the next start (and for the reboot).
+fn remove_tree_retry(path: &Path) {
+    for _ in 0..6 {
+        if !path.exists() {
+            return;
+        }
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+    }
+}
+
+/// Sweeps leftovers of earlier installs that could not be deleted because a
+/// driver still had an old file open. Runs once at startup, before anything
+/// else touches the data folder.
+pub fn cleanup_stale() {
+    if let Ok(entries) = std::fs::read_dir(paths::data_root()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("engine.old") || name == "engine.new" {
+                remove_tree_retry(&entry.path());
+            }
+        }
+    }
+    let tmp = paths::tmp_dir();
+    remove_tree_retry(&tmp.join("extract"));
+    remove_tree_retry(&tmp.join("user-lists"));
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
