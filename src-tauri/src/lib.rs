@@ -224,7 +224,15 @@ async fn engine_install(
     match result {
         Ok(_release) => {
             let mut cfg = state.cfg.0.lock().unwrap().clone();
-            cfg.selected_strategy = None;
+            // An engine update can add or drop strategies. Keep the user's pick
+            // when it is still present instead of clearing it on every update.
+            let still_there = cfg
+                .selected_strategy
+                .as_ref()
+                .is_some_and(|sel| strategies_for(&cfg).iter().any(|s| &s.name == sel));
+            if !still_there {
+                cfg.selected_strategy = None;
+            }
             config::save(&cfg);
             *state.cfg.0.lock().unwrap() = cfg;
             get_snapshot(state).await
