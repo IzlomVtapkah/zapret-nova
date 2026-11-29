@@ -137,6 +137,13 @@ fn copy_user_lists(from: &Path, to: &Path) {
     }
 }
 
+/// The driver file WinDivert loads from next to winws.exe. If it disappears
+/// (cleaner, antivirus, half-finished engine update) winws dies with a cryptic
+/// "cannot find the file specified", so the app checks it explicitly.
+pub fn driver_ready() -> bool {
+    paths::engine_bin().join("WinDivert64.sys").is_file()
+}
+
 pub fn ensure_user_lists() {
     let lists = paths::engine_lists();
     let _ = std::fs::create_dir_all(&lists);
@@ -264,8 +271,8 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
 
     std::fs::write(paths::version_file(), &release.version).map_err(|e| e.to_string())?;
     ensure_user_lists();
-    if !paths::engine_bin().join("winws.exe").is_file() {
-        return Err("Движок установлен не полностью: нет bin/winws.exe".into());
+    if !paths::engine_bin().join("winws.exe").is_file() || !driver_ready() {
+        return Err("Движок установлен не полностью: нет bin/winws.exe или WinDivert64.sys".into());
     }
     emit_stage(app, "done", &release.version);
     Ok(release)

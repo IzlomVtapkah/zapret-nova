@@ -80,6 +80,7 @@ function hint(id: string, data: Record<string, any>, t: Dict): string | null {
       return data.installed ? null : t.diag.hints.noService;
     case "windivert":
       if (data.stuck) return t.diag.hints.windivertStuck;
+      if (data.filePresent === false) return t.diag.hints.windivertFileMissing;
       return data.installed ? null : t.diag.hints.windivertMissing;
     case "bfe":
       return data.running ? null : t.diag.hints.bfeDown;

@@ -333,6 +333,24 @@ fn bump_stats(app: &AppHandle, f: impl FnOnce(&mut config::Stats)) {
 
 async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime, String> {
     let state = app.state::<AppState>();
+    // A missing WinDivert driver (removed by a cleaner or antivirus, or left
+    // behind by a half-finished engine update) makes winws die with "cannot
+    // find the file specified". Re-fetch the engine instead of failing with a
+    // cryptic log line.
+    if !autotune::engine_ready() || !engine::driver_ready() {
+        let detail = if autotune::engine_ready() {
+            "Восстановление драйвера WinDivert"
+        } else {
+            "Установка движка"
+        };
+        let _ = app.emit(
+            "engine-progress",
+            serde_json::json!({ "stage": "repair", "detail": detail }),
+        );
+        engine::install(Some(app), None)
+            .await
+            .map_err(|e| format!("Не удалось восстановить движок: {e}"))?;
+    }
     let (exe, cwd) = autotune::winws_paths().ok_or("Движок не установлен — скачайте его")?;
     let cfg = { state.cfg.0.lock().unwrap().clone() };
     let strategies = strategies_for(&cfg);

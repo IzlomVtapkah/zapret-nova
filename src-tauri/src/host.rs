@@ -363,6 +363,40 @@ async fn handle_conn(stream: TcpStream, shared: Arc<Shared>) -> Result<(), Strin
     Ok(())
 }
 
+/// Windows keeps a WinDivert service registered even after its .sys file is
+/// gone (engine folder replaced, cleaner, antivirus). WinDivert then cannot
+/// start it and winws dies with "The system cannot find the file specified",
+/// so drop the broken registration and let WinDivert install a fresh one.
+async fn clear_stale_windivert() {
+    let Ok(out) = Command::new("sc.exe")
+        .args(["qc", "WinDivert"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .await
+    else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let path = text
+        .lines()
+        .find(|l| l.to_ascii_lowercase().contains("windivert64.sys"))
+        .and_then(|l| l.split("\\??\\").nth(1))
+        .map(|p| p.trim().to_string());
+    let Some(path) = path else {
+        return;
+    };
+    if std::path::Path::new(&path).is_file() {
+        return;
+    }
+    for op in ["stop", "delete"] {
+        let _ = Command::new("sc.exe")
+            .args([op, "WinDivert"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .await;
+    }
+}
+
 async fn stop_child(shared: &Shared) -> bool {
     let mut guard = shared.child.lock().await;
     if let Some(child) = guard.as_mut() {
@@ -413,6 +447,7 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
             if exe.is_empty() {
                 return json!({ "ok": false, "error": "не указан путь к winws.exe" });
             }
+            clear_stale_windivert().await;
             stop_child(shared).await;
             // Kill leftovers from earlier sessions / other launchers.
             let _ = Command::new("taskkill")

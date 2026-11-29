@@ -236,11 +236,14 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
     // 5. WinDivert driver (also catches a driver left loaded with no process)
     let (windivert_installed, windivert_state) = service_info("windivert").await;
     let stuck = windivert_installed && windivert_state.as_deref() == Some("RUNNING") && pid.is_none();
+    // WinDivert loads the driver from the engine folder, not System32.
+    let driver = paths::engine_bin().join("WinDivert64.sys");
+    let driver_present = driver.is_file();
     checks.push(check(
         "windivert",
         if !windivert_installed {
             "info"
-        } else if stuck {
+        } else if stuck || !driver_present {
             "warn"
         } else {
             "ok"
@@ -249,8 +252,8 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
             "installed": windivert_installed,
             "state": windivert_state,
             "stuck": stuck,
-            "driver": r"C:\Windows\System32\drivers\WinDivert64.sys",
-            "filePresent": std::path::Path::new(r"C:\Windows\System32\drivers\WinDivert64.sys").is_file(),
+            "driver": driver.to_string_lossy(),
+            "filePresent": driver_present,
         }),
     ));
 

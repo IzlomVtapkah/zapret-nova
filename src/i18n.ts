@@ -167,6 +167,8 @@ const ru = {
       windivertMissing: "Драйвер появится после первого запуска обхода.",
       windivertStuck:
         "Драйвер WinDivert активен, но winws не запущен. Похоже на зависшую службу — перезагрузите ПК.",
+      windivertFileMissing:
+        "Файл драйвера WinDivert пропал из папки движка. Включите обход — приложение скачает движок заново.",
       bfeDown:
         "Служба BFE остановлена — без неё WinDivert не работает. Включите её в services.msc.",
       timestampsOff:
@@ -567,6 +569,8 @@ const en: Dict = {
       windivertMissing: "The driver appears after the first bypass start.",
       windivertStuck:
         "The WinDivert driver is active but winws is not running. Looks like a stuck service — reboot.",
+      windivertFileMissing:
+        "The WinDivert driver file is missing from the engine folder. Starting the bypass downloads it again.",
       bfeDown:
         "The BFE service is stopped — WinDivert does not work without it. Start it in services.msc.",
       timestampsOff:
