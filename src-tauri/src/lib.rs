@@ -85,6 +85,9 @@ struct Snapshot {
     network: netmon::Network,
     app_version: String,
     compact: bool,
+    /// False when the app itself is not elevated (the helper still asks for
+    /// UAC, but some setups need the whole app restarted as administrator).
+    elevated: bool,
     /// Set once, right after an update, so the UI can confirm or reject it.
     updated_to: Option<String>,
     update_failed: Option<String>,
@@ -182,6 +185,7 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
         network: state.network.lock().unwrap().clone(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         compact: *state.compact.lock().unwrap(),
+        elevated: elevate::is_admin(),
         updated_to: note.as_ref().filter(|n| n.ok).map(|n| n.version.clone()),
         update_failed: note
             .as_ref()
@@ -1189,6 +1193,24 @@ async fn quit_app(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Relaunches the whole app elevated. The current instance only exits after
+/// Windows accepted the UAC prompt, so a cancelled prompt keeps it running.
+#[tauri::command]
+async fn app_restart_admin(app: AppHandle) -> Result<(), String> {
+    if elevate::is_admin() {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| exe.clone());
+    elevate::run_elevated_window(&exe, "", &dir)?;
+    shutdown(&app).await;
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 async fn reconnect_host(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     let client = host::ensure(&app).await?;
@@ -1833,6 +1855,7 @@ pub fn run() {
             open_folder,
             clear_logs,
             quit_app,
+            app_restart_admin,
             reconnect_host,
             hide_window,
             set_compact,

@@ -24,6 +24,15 @@ pub fn is_admin() -> bool {
 
 /// Spawns the given executable elevated. Returns Err when the user declines UAC.
 pub fn run_elevated(exe: &Path, params: &str, dir: &Path) -> Result<(), String> {
+    shell_execute(exe, params, dir, 0) // SW_HIDE
+}
+
+/// Same, but shows the new window — used to relaunch the app itself elevated.
+pub fn run_elevated_window(exe: &Path, params: &str, dir: &Path) -> Result<(), String> {
+    shell_execute(exe, params, dir, 1) // SW_SHOWNORMAL
+}
+
+fn shell_execute(exe: &Path, params: &str, dir: &Path, show: i32) -> Result<(), String> {
     let op = wide("runas");
     let file = wide(&exe.to_string_lossy());
     let p = wide(params);
@@ -35,7 +44,7 @@ pub fn run_elevated(exe: &Path, params: &str, dir: &Path) -> Result<(), String> 
             file.as_ptr(),
             p.as_ptr(),
             d.as_ptr(),
-            0, // SW_HIDE
+            show,
         )
     };
     if r as isize > 32 {

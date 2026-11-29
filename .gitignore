@@ -11,12 +11,14 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
 
 # Rust / Tauri build artifacts
 src-tauri/target
 src-tauri/gen
 
-# Built binaries (распространяются через GitHub Releases, не в git)
+# Built binaries (published in GitHub Releases, not in git)
 *.exe
 *.msi
 *.pdb

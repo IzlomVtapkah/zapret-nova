@@ -68,6 +68,8 @@ export default function App() {
   const [appRelease, setAppRelease] = useState<AppRelease | null>(null);
   const [appChecking, setAppChecking] = useState(false);
   const [appUpdating, setAppUpdating] = useState(false);
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [adminHidden, setAdminHidden] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
   );
@@ -365,6 +367,16 @@ export default function App() {
     }
   };
 
+  const restartAsAdmin = async () => {
+    setAdminBusy(true);
+    try {
+      await api.restartAdmin();
+    } catch (e) {
+      toast("err", String(e));
+      setAdminBusy(false);
+    }
+  };
+
   if (!snap) {
     return (
       <div style={{ display: "grid", placeItems: "center", height: "100vh" }}>
@@ -481,6 +493,25 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {!snap.elevated && !adminHidden && (
+            <div className="banner warn" style={{ marginBottom: 16 }}>
+              <Icon name="shield" size={18} />
+              <div style={{ flex: 1 }}>
+                <b>{t.admin.title}</b>
+                <div>{t.admin.hint}</div>
+                <div className="banner-actions">
+                  <button className="btn sm" onClick={restartAsAdmin} disabled={adminBusy}>
+                    {adminBusy ? <Spinner /> : <Icon name="power" size={14} />}
+                    {t.admin.restart}
+                  </button>
+                  <button className="btn ghost sm" onClick={() => setAdminHidden(true)}>
+                    {t.common.close}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {tab === "status" && (
             <StatusView

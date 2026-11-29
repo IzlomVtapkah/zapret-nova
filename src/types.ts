@@ -113,6 +113,7 @@ export interface Snapshot {
   network: Network;
   appVersion: string;
   compact: boolean;
+  elevated: boolean;
   updatedTo: string | null;
   updateFailed: string | null;
 }

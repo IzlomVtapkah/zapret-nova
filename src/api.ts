@@ -63,5 +63,6 @@ export const api = {
   updateInstall: (url: string, name: string, version: string) =>
     invoke<string>("app_update_install", { url, name, version }),
   notifyTest: () => invoke<void>("notify_test"),
+  restartAdmin: () => invoke<void>("app_restart_admin"),
   currentNetwork: () => invoke<Network>("current_network"),
 };

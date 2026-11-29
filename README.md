@@ -34,16 +34,16 @@
 
 ## Установка
 
-1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.2.5_x64-setup.exe`**.
+1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.2.6_x64-setup.exe`**.
 2. Запусти. Если Windows SmartScreen предупредит — **«Подробнее» → «Выполнить в любом случае»**.
 
-Можно и без установки: скачай **`Zapret.Nova_0.2.5_x64_portable.exe`** и запускай откуда угодно.
+Можно и без установки: скачай **`Zapret.Nova_0.2.6_x64_portable.exe`** и запускай откуда угодно.
 
 Установить через **Winget** (манифесты лежат в `packaging/winget`, в официальный репозиторий
 попадут после проверки PR):
 
 ```powershell
-winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.2.5
+winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.2.6
 ```
 
 **Нужно:** Windows 10/11 x64 и права администратора для включения обхода.

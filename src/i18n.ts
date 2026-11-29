@@ -47,6 +47,11 @@ const ru = {
     serviceHint: "Служба запускается при загрузке Windows и работает без открытого окна.",
     strategiesCount: "Доступно стратегий: {n}",
   },
+  admin: {
+    title: "Приложение запущено без прав администратора",
+    hint: "Обход обычно включается и так — Windows один раз спросит подтверждение. Если включить не удаётся или не работают служба, hosts и драйвер, перезапустите приложение от имени администратора: настройки сохранятся.",
+    restart: "Перезапустить от имени администратора",
+  },
   common: {
     apply: "Применить",
     applyBest: "Применить лучшую",
@@ -448,6 +453,11 @@ const en: Dict = {
     pickStrategy: "Pick a strategy",
     serviceHint: "The service starts with Windows and runs without any window.",
     strategiesCount: "Strategies available: {n}",
+  },
+  admin: {
+    title: "The app is running without administrator rights",
+    hint: "The bypass usually starts anyway — Windows asks for confirmation once. If it does not start, or the service, hosts file and driver fail, restart the app as administrator: your settings are kept.",
+    restart: "Restart as administrator",
   },
   common: {
     apply: "Apply",
