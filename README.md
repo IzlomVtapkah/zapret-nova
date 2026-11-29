@@ -1,4 +1,12 @@
 # Zapret Nova
+ 
+
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/9bc2629e-3a37-4986-b575-a0665125bf26" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/d6cafbc8-e7ff-4188-85d5-c18003ae268d" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/d549c78d-fefc-45c9-bb49-05f5d7bc8f05" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/0f7c464a-a9a9-4222-a35e-5308db33eb5e" />
+
+
 
 Простая и быстрая оболочка (GUI) для **[zapret](https://github.com/bol-van/zapret)** —
 программы обхода блокировок сайтов. Включил кнопку — и всё работает. Движок не мой:
