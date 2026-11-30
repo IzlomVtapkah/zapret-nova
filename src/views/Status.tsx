@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Dict } from "../i18n";
-import type { AppRelease, Release, Snapshot } from "../types";
+import type { AppRelease, QuickCheck, Release, Snapshot } from "../types";
 import { Icon } from "../components/Icon";
 import { Pill, Spinner, formatUptime } from "../components/Ui";
 
@@ -16,12 +16,15 @@ type Props = {
   conflicts: string[];
   appRelease: AppRelease | null;
   appUpdating: boolean;
+  quick: QuickCheck | null;
+  quickBusy: boolean;
   onToggle: () => void;
   onInstall: () => void;
   onCheckUpdate: () => void;
   onFileDiag: () => void;
   onAppUpdate: () => void;
   onReconnect: () => void;
+  onQuickCheck: () => void;
   onGo: (tab: string) => void;
 };
 
@@ -37,12 +40,15 @@ export function StatusView({
   conflicts,
   appRelease,
   appUpdating,
+  quick,
+  quickBusy,
   onToggle,
   onInstall,
   onCheckUpdate,
   onFileDiag,
   onAppUpdate,
   onReconnect,
+  onQuickCheck,
   onGo,
 }: Props) {
   const { runtime, engine, config, strategies, stats, availability, network } = snap;
@@ -163,6 +169,71 @@ export function StatusView({
       </section>
 
       <div className="side-col">
+        <div className="card">
+          <div className="card-title">
+            <Icon name="search" size={16} />
+            {t.quick.title}
+            {quick && (
+              <span style={{ marginLeft: "auto" }}>
+                <Pill
+                  kind={
+                    quick.summary.ok === quick.summary.total
+                      ? "ok"
+                      : quick.summary.ok === 0
+                        ? "err"
+                        : "warn"
+                  }
+                >
+                  {quick.summary.ok}/{quick.summary.total}
+                </Pill>
+              </span>
+            )}
+          </div>
+          <button
+            className="btn sm block"
+            onClick={onQuickCheck}
+            disabled={quickBusy || !engine.installed}
+          >
+            {quickBusy ? <Spinner /> : <Icon name="search" size={15} />}
+            {quickBusy ? t.quick.running : t.quick.run}
+          </button>
+          {quick ? (
+            <div className="quick-list">
+              {quick.probes.map((p) => (
+                <div className="quick-row" key={p.key}>
+                  <span className={`dot ${p.ok ? "ok" : "err"}`} />
+                  <span className="quick-host">{p.host}</span>
+                  <span className="quick-ms mono">
+                    {p.ok && p.ms != null ? `${p.ms} ms` : "—"}
+                  </span>
+                </div>
+              ))}
+              {quick.summary.ok < quick.summary.total ? (
+                <div className="banner warn" style={{ marginTop: 10 }}>
+                  <Icon name="alert" size={16} />
+                  <div style={{ flex: 1 }}>
+                    <b>{quick.summary.ok === 0 ? t.quick.failed : t.quick.partial}</b>
+                    <div>{t.quick.suggest}</div>
+                    <div className="banner-actions">
+                      <button className="btn sm" onClick={() => onGo("strategies")}>
+                        {t.quick.pick}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="field-hint quick-ok">
+                  <Icon name="check" size={13} /> {t.quick.okAll}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="field-hint" style={{ marginTop: 10 }}>
+              {t.quick.hint}
+            </div>
+          )}
+        </div>
+
         {appRelease && (
           <div className="banner info">
             <Icon name="download" />

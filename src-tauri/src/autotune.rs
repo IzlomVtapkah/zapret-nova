@@ -181,6 +181,34 @@ pub async fn probe_all(client: &reqwest::Client) -> Vec<Probe> {
     probes
 }
 
+/// Keys used by the one-click check on the main screen: one probe per service.
+const QUICK_KEYS: [&str; 4] = ["yt_web", "dc_main", "google", "cf"];
+
+/// A small, fast subset of [`probe_all`] for the "проверить обход" button.
+pub async fn probe_quick(client: &reqwest::Client, custom: &[String]) -> Vec<Probe> {
+    let targets: Vec<&Target> = QUICK_KEYS
+        .iter()
+        .filter_map(|key| TARGETS.iter().find(|t| t.key == *key))
+        .collect();
+    let mut probes: Vec<Probe> = Vec::with_capacity(targets.len() + 3);
+    if let [a, b, c, d] = targets.as_slice() {
+        let (pa, pb, pc, pd) = tokio::join!(
+            probe_one(client, a),
+            probe_one(client, b),
+            probe_one(client, c),
+            probe_one(client, d),
+        );
+        probes.extend([pa, pb, pc, pd]);
+    } else {
+        for target in targets {
+            probes.push(probe_one(client, target).await);
+        }
+    }
+    let extra = &custom[..custom.len().min(3)];
+    probes.extend(probe_custom(client, extra).await);
+    probes
+}
+
 pub fn summarize(probes: &[Probe]) -> ProbeSummary {
     let total = probes.len();
     let ok = probes.iter().filter(|p| p.ok).count();

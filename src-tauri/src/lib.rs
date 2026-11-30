@@ -7,6 +7,7 @@ pub mod engine;
 pub mod host;
 pub mod netmon;
 pub mod paths;
+pub mod schedule;
 pub mod strategy;
 pub mod tgproxy;
 pub mod update;
@@ -197,6 +198,29 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
 #[tauri::command]
 async fn engine_check() -> Result<engine::Release, String> {
     engine::fetch_latest().await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickCheck {
+    summary: autotune::ProbeSummary,
+    probes: Vec<autotune::Probe>,
+    bypass_running: bool,
+}
+
+/// One-click "does the bypass actually work" check for the main screen.
+#[tauri::command]
+async fn quick_check(state: State<'_, AppState>) -> Result<QuickCheck, String> {
+    let custom = { state.cfg.0.lock().unwrap().custom_sites.clone() };
+    let http = autotune::http_probe_client();
+    let probes = autotune::probe_quick(&http, &custom).await;
+    let summary = autotune::summarize(&probes);
+    let bypass_running = runtime_now(&state).await.running;
+    Ok(QuickCheck {
+        summary,
+        probes,
+        bypass_running,
+    })
 }
 
 #[tauri::command]
@@ -1334,6 +1358,8 @@ async fn config_import(app: AppHandle, state: State<'_, AppState>) -> Result<Con
     };
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut cfg: Config = serde_json::from_str(&text).map_err(|e| format!("Плохой файл: {e}"))?;
+    // Whoever imports a config already knows the app; skip the wizard.
+    cfg.onboarded = true;
     cfg.normalize();
     config::save(&cfg);
     *state.cfg.0.lock().unwrap() = cfg.clone();
@@ -1721,6 +1747,56 @@ pub fn run() {
                 }
             });
 
+            // Daily schedule: turns the bypass on/off at the window edges.
+            let sched_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last: Option<bool> = None;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    let (enabled, on, off) = {
+                        let state = sched_handle.state::<AppState>();
+                        let cfg = state.cfg.0.lock().unwrap();
+                        (
+                            cfg.schedule_enabled,
+                            schedule::parse_hhmm(&cfg.schedule_on).unwrap_or(18 * 60),
+                            schedule::parse_hhmm(&cfg.schedule_off).unwrap_or(2 * 60),
+                        )
+                    };
+                    if !enabled {
+                        last = None;
+                        continue;
+                    }
+                    let inside = schedule::in_window(on, off, schedule::local_minutes());
+                    if last == Some(inside) {
+                        continue;
+                    }
+                    last = Some(inside);
+
+                    let state = sched_handle.state::<AppState>();
+                    if state.busy.lock().unwrap().is_some() {
+                        // Another operation is running; retry on the next tick.
+                        last = None;
+                        continue;
+                    }
+                    let running = runtime_now(&state).await.running;
+                    let cfg = state.cfg.0.lock().unwrap().clone();
+                    if inside && !running {
+                        let id = cfg.selected_strategy.clone().or_else(|| {
+                            strategies_for(&cfg).first().map(|s| s.id.clone())
+                        });
+                        let Some(id) = id else { continue };
+                        match start_impl(&sched_handle, id, cfg.mode.clone()).await {
+                            Ok(_) => notify(&sched_handle, "Zapret Nova", "Расписание: обход включён"),
+                            Err(_) => last = None,
+                        }
+                    } else if !inside && running {
+                        if stop_impl(&sched_handle).await.is_ok() {
+                            notify(&sched_handle, "Zapret Nova", "Расписание: обход выключен");
+                        }
+                    }
+                }
+            });
+
             // Network profiles: switch the strategy when the Wi-Fi/subnet changes.
             let net_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -1841,6 +1917,7 @@ pub fn run() {
             get_snapshot,
             engine_check,
             engine_install,
+            quick_check,
             set_config,
             start_bypass,
             stop_bypass,

@@ -549,6 +549,61 @@ export function SettingsView({
 
       <div className="card" style={{ marginBottom: 18 }}>
         <div className="card-title">
+          <Icon name="clock" size={16} />
+          {t.schedule.title}
+          <span style={{ marginLeft: "auto" }}>
+            <span className={`pill${snap.config.scheduleEnabled ? " ok" : ""}`}>
+              {snap.config.scheduleEnabled
+                ? `${snap.config.scheduleOn} – ${snap.config.scheduleOff}`
+                : t.watchdog.off}
+            </span>
+          </span>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.schedule.enable}</b>
+            <p>{t.schedule.hint}</p>
+          </div>
+          <Switch
+            on={snap.config.scheduleEnabled}
+            onChange={(v) => onPatch({ scheduleEnabled: v })}
+          />
+        </div>
+        <div style={{ display: "flex", gap: 12, paddingTop: 4 }}>
+          <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+            <label className="field-label">{t.schedule.from}</label>
+            <input
+              type="time"
+              className="input mono"
+              value={snap.config.scheduleOn}
+              disabled={!snap.config.scheduleEnabled}
+              onChange={(e) => {
+                if (e.target.value) onPatch({ scheduleOn: e.target.value });
+              }}
+            />
+          </div>
+          <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+            <label className="field-label">{t.schedule.to}</label>
+            <input
+              type="time"
+              className="input mono"
+              value={snap.config.scheduleOff}
+              disabled={!snap.config.scheduleEnabled}
+              onChange={(e) => {
+                if (e.target.value) onPatch({ scheduleOff: e.target.value });
+              }}
+            />
+          </div>
+        </div>
+        {snap.config.scheduleOn === snap.config.scheduleOff && (
+          <div className="field-hint" style={{ marginTop: 8 }}>
+            {t.schedule.same}
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
           <Icon name="globe" size={16} />
           {t.profiles.title}
           <button className="btn sm primary" style={{ marginLeft: "auto" }} onClick={addProfile}>
@@ -811,6 +866,16 @@ export function SettingsView({
           <button className="btn sm danger" onClick={resetConfig} disabled={busyAction === "reset"}>
             {busyAction === "reset" ? <Spinner /> : <Icon name="refresh" size={14} />}
             {t.maint.reset}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.maint.wizard}</b>
+            <p>{t.maint.wizardHint}</p>
+          </div>
+          <button className="btn sm" onClick={() => onPatch({ onboarded: false })}>
+            <Icon name="wand" size={14} />
+            {t.maint.wizard}
           </button>
         </div>
         <div className="setting-row">

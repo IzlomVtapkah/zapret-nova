@@ -49,6 +49,10 @@ export interface Config {
   watchdogInterval: number;
   watchdogSwitch: boolean;
   networkProfiles: NetworkProfile[];
+  scheduleEnabled: boolean;
+  scheduleOn: string;
+  scheduleOff: string;
+  onboarded: boolean;
   stats: Stats;
 }
 
@@ -132,6 +136,12 @@ export interface ProbeSummary {
   ok: number;
   total: number;
   avgMs: number | null;
+}
+
+export interface QuickCheck {
+  summary: ProbeSummary;
+  probes: Probe[];
+  bypassRunning: boolean;
 }
 
 export interface TuneResult {

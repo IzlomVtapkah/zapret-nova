@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { I18nContext, getDict } from "./i18n";
-import type { AppRelease, Config, DiagCheck, Release, Snapshot } from "./types";
+import type { AppRelease, Config, DiagCheck, QuickCheck, Release, Snapshot } from "./types";
 import { Icon } from "./components/Icon";
 import { Spinner, formatUptime } from "./components/Ui";
+import { Onboarding } from "./components/Onboarding";
 import { StatusView } from "./views/Status";
 import { StrategiesView } from "./views/Strategies";
 import { TuneView, type TuneState } from "./views/Tune";
@@ -70,6 +71,8 @@ export default function App() {
   const [appUpdating, setAppUpdating] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminHidden, setAdminHidden] = useState(false);
+  const [quick, setQuick] = useState<QuickCheck | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
   );
@@ -149,6 +152,11 @@ export default function App() {
 
   useEffect(() => {
     checkAppUpdate(true);
+    // A silent engine check so the header can show "обновление движка".
+    api
+      .engineCheck()
+      .then((rel) => setLatest(rel))
+      .catch(() => void 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -347,6 +355,17 @@ export default function App() {
     }
   };
 
+  const runQuickCheck = useCallback(async () => {
+    setQuickBusy(true);
+    try {
+      setQuick(await api.quickCheck());
+    } catch (e) {
+      toast("err", String(e));
+    } finally {
+      setQuickBusy(false);
+    }
+  }, [toast]);
+
   const setCompact = async (on: boolean) => {
     try {
       await api.setCompact(on);
@@ -402,6 +421,17 @@ export default function App() {
     );
   }
 
+  const engineOutdated = !!(
+    latest &&
+    snap.engine.version &&
+    latest.version !== snap.engine.version
+  );
+  const updateChip = appRelease
+    ? { label: `v${appRelease.version}`, title: t.updates.chipApp, app: true }
+    : engineOutdated && latest
+      ? { label: latest.version, title: t.updates.chipEngine, app: false }
+      : null;
+
   const nav: Array<{ id: Tab; label: string; icon: string; badge?: number }> = [
     { id: "status", label: t.nav.status, icon: "power" },
     { id: "strategies", label: t.nav.strategies, icon: "layers", badge: snap.strategies.length },
@@ -447,6 +477,7 @@ export default function App() {
                 {n.label}
                 {n.badge != null && n.badge > 0 && <span className="nav-badge">{n.badge}</span>}
                 {n.id === "status" && snap.runtime.running && <span className="dot ok" />}
+                {n.id === "settings" && updateChip && <span className="dot warn" />}
               </button>
             ))}
           </nav>
@@ -478,6 +509,16 @@ export default function App() {
               {headings[tab].sub && <p className="page-sub">{headings[tab].sub}</p>}
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {updateChip && (
+                <button
+                  className="btn sm"
+                  onClick={() => setTab("settings")}
+                  title={updateChip.title}
+                >
+                  <Icon name="download" size={14} />
+                  {updateChip.label}
+                </button>
+              )}
               {snap.runtime.running && (
                 <span className="pill ok">
                   <span className="dot ok" />
@@ -526,6 +567,9 @@ export default function App() {
               conflicts={snap.conflicts ?? []}
               appRelease={appRelease}
               appUpdating={appUpdating}
+              quick={quick}
+              quickBusy={quickBusy}
+              onQuickCheck={runQuickCheck}
               onToggle={toggle}
               onInstall={installEngine}
               onCheckUpdate={checkUpdate}
@@ -618,6 +662,21 @@ export default function App() {
             />
           )}
         </main>
+
+        {snap.config.onboarded === false && (
+          <Onboarding
+            snap={snap}
+            t={t}
+            quick={quick}
+            quickBusy={quickBusy}
+            installing={installing}
+            onInstallEngine={installEngine}
+            onStart={applyStrategy}
+            onQuickCheck={runQuickCheck}
+            onPatch={patch}
+            onFinish={() => patch({ onboarded: true })}
+          />
+        )}
 
         <div className="toasts">
           {toasts.map((x) => (

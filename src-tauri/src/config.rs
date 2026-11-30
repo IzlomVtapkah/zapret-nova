@@ -85,6 +85,12 @@ pub struct Config {
     pub watchdog_switch: bool,
     /// Strategy per network.
     pub network_profiles: Vec<NetworkProfile>,
+    /// Daily window when the bypass should be on, e.g. 18:00 – 02:00.
+    pub schedule_enabled: bool,
+    pub schedule_on: String,
+    pub schedule_off: String,
+    /// False only on a fresh install: the first-run wizard shows up then.
+    pub onboarded: bool,
     pub stats: Stats,
     /// Version the updater was about to install; checked on the next start to
     /// tell the user whether the update really happened.
@@ -118,6 +124,10 @@ impl Default for Config {
             watchdog_interval: 30,
             watchdog_switch: true,
             network_profiles: Vec::new(),
+            schedule_enabled: false,
+            schedule_on: "18:00".into(),
+            schedule_off: "02:00".into(),
+            onboarded: false,
             stats: Stats::default(),
             pending_update: None,
         }
@@ -152,6 +162,12 @@ impl Config {
         if let Some(v) = self.pending_update.as_ref() {
             let v = v.trim().trim_start_matches(['v', 'V']).to_string();
             self.pending_update = if v.is_empty() { None } else { Some(v) };
+        }
+        if crate::schedule::parse_hhmm(&self.schedule_on).is_none() {
+            self.schedule_on = "18:00".into();
+        }
+        if crate::schedule::parse_hhmm(&self.schedule_off).is_none() {
+            self.schedule_off = "02:00".into();
         }
     }
 
@@ -198,13 +214,27 @@ pub fn random_secret() -> String {
 pub struct ConfigState(pub Mutex<Config>);
 
 pub fn load() -> Config {
-    let mut cfg = match std::fs::read_to_string(paths::config_path()) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-        Err(_) => Config::default(),
-    };
+    let raw = std::fs::read_to_string(paths::config_path()).ok();
+    let mut cfg: Config = raw
+        .as_deref()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    // Configs written before the first-run wizard existed belong to people who
+    // already know the app: never show them the wizard after an update.
+    let mut migrated = false;
+    if let Some(text) = raw.as_deref() {
+        let known = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .map(|v| v.get("onboarded").is_some())
+            .unwrap_or(false);
+        if !known {
+            cfg.onboarded = true;
+            migrated = true;
+        }
+    }
     let before = cfg.tg_secret.clone();
     cfg.normalize();
-    if cfg.tg_secret != before {
+    if cfg.tg_secret != before || migrated {
         save(&cfg);
     }
     cfg
