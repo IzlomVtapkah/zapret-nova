@@ -1,10 +1,13 @@
 # Zapret Nova
- 
+ <img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/f7fba339-a102-4e0a-b84b-c3dc42890377" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/180b38ea-20df-4f65-a086-030b8e2b6e7f" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/514650a5-ea13-4113-93d4-6e96eefc908b" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/2cf5f6f9-a5b6-4610-a28d-f9ea87fb165c" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/d0417d01-77f6-4b89-a700-582d6a727fd7" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/7607fecb-cb9b-4205-bf31-951765cb5193" />
+<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/98e0e827-8959-4a86-9f0f-2e99182d0175" />
 
-<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/9bc2629e-3a37-4986-b575-a0665125bf26" />
-<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/d6cafbc8-e7ff-4188-85d5-c18003ae268d" />
-<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/d549c78d-fefc-45c9-bb49-05f5d7bc8f05" />
-<img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/0f7c464a-a9a9-4222-a35e-5308db33eb5e" />
+
 
 
 
