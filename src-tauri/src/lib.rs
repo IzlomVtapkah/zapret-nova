@@ -1785,13 +1785,24 @@ pub fn run() {
                             strategies_for(&cfg).first().map(|s| s.id.clone())
                         });
                         let Some(id) = id else { continue };
+                        // One attempt per window edge: a cancelled UAC prompt
+                        // must not turn into a prompt every 20 seconds.
                         match start_impl(&sched_handle, id, cfg.mode.clone()).await {
                             Ok(_) => notify(&sched_handle, "Zapret Nova", "Расписание: обход включён"),
-                            Err(_) => last = None,
+                            Err(e) => notify(
+                                &sched_handle,
+                                "Zapret Nova",
+                                &format!("Расписание: не удалось включить обход — {e}"),
+                            ),
                         }
                     } else if !inside && running {
-                        if stop_impl(&sched_handle).await.is_ok() {
-                            notify(&sched_handle, "Zapret Nova", "Расписание: обход выключен");
+                        match stop_impl(&sched_handle).await {
+                            Ok(_) => notify(&sched_handle, "Zapret Nova", "Расписание: обход выключен"),
+                            Err(e) => notify(
+                                &sched_handle,
+                                "Zapret Nova",
+                                &format!("Расписание: не удалось выключить обход — {e}"),
+                            ),
                         }
                     }
                 }
