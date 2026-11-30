@@ -13,6 +13,9 @@ pub struct Release {
     pub size: u64,
     pub published: String,
     pub notes: String,
+    /// `sha256:<hex>` from the GitHub API when available.
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 fn http() -> reqwest::Client {
@@ -70,6 +73,11 @@ pub async fn fetch_latest() -> Result<Release, String> {
             .chars()
             .take(1200)
             .collect(),
+        digest: asset
+            .get("digest")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     })
 }
 
@@ -198,6 +206,7 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
         .bytes()
         .await
         .map_err(|e| format!("Ошибка загрузки: {e}"))?;
+    crate::update::verify_digest(&bytes, release.digest.as_deref())?;
 
     let tmp = paths::tmp_dir();
     let zip_path = tmp.join(format!("engine-{}.zip", release.version));

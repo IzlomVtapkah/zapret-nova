@@ -53,6 +53,7 @@ export function SettingsView({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [intervalDraft, setIntervalDraft] = useState(String(snap.config.watchdogInterval));
   const [hotkeyDraft, setHotkeyDraft] = useState(snap.config.hotkey);
+  const [tweaksBusy, setTweaksBusy] = useState(false);
 
   useEffect(() => {
     setSitesDraft(snap.config.customSites.join("\n"));
@@ -235,6 +236,21 @@ export function SettingsView({
       await api.notifyTest();
     } catch (e) {
       onToast("err", String(e));
+    }
+  };
+
+  const applyTweaks = async (patch: Partial<Config>) => {
+    const doh = patch.dohEnabled ?? snap.config.dohEnabled;
+    const ipv6 = patch.ipv6Disabled ?? snap.config.ipv6Disabled;
+    onPatch(patch);
+    setTweaksBusy(true);
+    try {
+      await api.applyNetworkTweaks(doh, ipv6);
+      onToast("ok", t.common.saved);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setTweaksBusy(false);
     }
   };
 
@@ -445,6 +461,36 @@ export function SettingsView({
             </div>
           </div>
         )}
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
+          <Icon name="globe" size={16} />
+          {t.settings.networkTweaks}
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.doh}</b>
+            <p>{t.settings.dohHint}</p>
+          </div>
+          <Switch
+            on={snap.config.dohEnabled}
+            onChange={(v) => applyTweaks({ dohEnabled: v })}
+          />
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.ipv6}</b>
+            <p>{t.settings.ipv6Hint}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            {tweaksBusy && <Spinner />}
+            <Switch
+              on={snap.config.ipv6Disabled}
+              onChange={(v) => applyTweaks({ ipv6Disabled: v })}
+            />
+          </div>
+        </div>
       </div>
 
       <div className="card" style={{ marginBottom: 18 }}>

@@ -264,6 +264,11 @@ export default function App() {
           setUpdateStage(ev.payload);
         }),
       );
+      unlisteners.push(
+        await listen<QuickCheck>("quick-check-done", (ev) => {
+          setQuick(ev.payload);
+        }),
+      );
     };
     setup();
     return () => unlisteners.forEach((fn) => fn());
@@ -320,11 +325,18 @@ export default function App() {
     if (!snap) return;
     setApplying(id);
     try {
-      await api.start(id, snap.config.mode);
+      const outcome = await api.applySafe(id, snap.config.mode);
       await refresh();
-      toast("ok", t.toasts.started);
+      if (outcome.reverted) {
+        toast("err", t.toasts.strategyReverted);
+      } else if (!outcome.reachable) {
+        toast("err", t.toasts.strategyNoConn);
+      } else {
+        toast("ok", t.toasts.started);
+      }
     } catch (e) {
       toast("err", String(e));
+      await refresh();
     } finally {
       setApplying(null);
     }
@@ -415,7 +427,7 @@ export default function App() {
     if (!appRelease) return;
     setAppUpdating(true);
     try {
-      await api.updateInstall(appRelease.url, appRelease.name, appRelease.version);
+      await api.updateInstall(appRelease.url, appRelease.name, appRelease.version, appRelease.digest);
     } catch (e) {
       toast("err", String(e));
       setAppUpdating(false);
@@ -496,7 +508,7 @@ export default function App() {
     if (!prev) return;
     setRollbackBusy(true);
     try {
-      await api.updateInstall(prev.url, prev.name, prev.version);
+      await api.updateInstall(prev.url, prev.name, prev.version, prev.digest);
     } catch (e) {
       toast("err", String(e));
       setRollbackBusy(false);
@@ -717,6 +729,7 @@ export default function App() {
               onStart={startTune}
               onCancel={cancelTune}
               onApply={applyStrategy}
+              onPatch={patch}
             />
           )}
 

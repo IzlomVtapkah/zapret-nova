@@ -72,6 +72,7 @@ const ru = {
     refresh: "Обновить",
     open: "Открыть папку",
     ms: "мс",
+    kbps: "кбит/с",
     score: "Оценка",
     best: "Лучшая",
     active: "Активна",
@@ -135,6 +136,9 @@ const ru = {
     note: "Во время подбора обход будет несколько раз перезапускаться. Это нормально.",
     empty: "Ещё не запускали. Нажмите «Подобрать стратегию».",
     bestNote: "Лучший результат при вашем подключении",
+    customOnly: "Проверять только мои сайты",
+    customOnlyHint:
+      "Автоподбор будет ориентироваться на сайты из списка «Свои сайты» в настройках, а не на стандартный набор.",
     duration: "заняло",
     allFailed:
       "Ни одна стратегия не дала результата. Проверьте диагностику: возможно, мешает другой обходчик или провайдер использует другую блокировку.",
@@ -287,6 +291,13 @@ const ru = {
     ipset: "Фильтр IPSet",
     ipsetHint:
       "Отключите, если из-за фильтрации по списку IP ломаются отдельные сайты или игры.",
+    networkTweaks: "Сеть и DNS",
+    doh: "DNS-over-HTTPS",
+    dohHint:
+      "Включает зашифрованный DNS в Windows, чтобы провайдер не подменял ответы. Требует прав администратора.",
+    ipv6: "Отключить IPv6",
+    ipv6Hint:
+      "Полностью отключает IPv6 в системе. Помогает, если провайдер блокирует по IPv6 в обход фильтров winws.",
     maintenance: "Обслуживание",
     killWinws: "Остановить и удалить winws.exe",
     killWinwsHint:
@@ -470,6 +481,10 @@ const ru = {
     saved: "Сохранено",
     error: "Ошибка",
     tuneCancelled: "Подбор остановлен",
+    strategyReverted:
+      "Стратегия не восстановила доступ к сайтам — возвращена предыдущая",
+    strategyNoConn:
+      "Стратегия применена, но сайты пока не отвечают — проверьте диагностику",
     hostsSaved: "hosts сохранён",
     hostsBackedUp: "Резервная копия создана",
     hostsRestored: "hosts восстановлен",
@@ -558,6 +573,7 @@ const en: Dict = {
     refresh: "Refresh",
     open: "Open folder",
     ms: "ms",
+    kbps: "kbit/s",
     score: "Score",
     best: "Best",
     active: "Active",
@@ -621,6 +637,9 @@ const en: Dict = {
     note: "The bypass restarts a few times while tuning. That is expected.",
     empty: "Not run yet. Press “Find the best strategy”.",
     bestNote: "Best result on your connection",
+    customOnly: "Test only my own sites",
+    customOnlyHint:
+      "Auto-tune will focus on the sites from “My sites” in Settings instead of the built-in set.",
     duration: "took",
     allFailed:
       "No strategy worked. Run diagnostics: another bypass tool may be interfering, or your ISP blocks differently.",
@@ -772,6 +791,13 @@ const en: Dict = {
     ipset: "IPSet filter",
     ipsetHint:
       "Turn off if filtering by IP list breaks some sites or games.",
+    networkTweaks: "Network & DNS",
+    doh: "DNS-over-HTTPS",
+    dohHint:
+      "Turns on encrypted DNS in Windows so your ISP cannot spoof answers. Requires administrator rights.",
+    ipv6: "Disable IPv6",
+    ipv6Hint:
+      "Disables IPv6 system-wide. Helps when your ISP blocks over IPv6, bypassing the winws filters.",
     maintenance: "Maintenance",
     killWinws: "Stop and remove winws.exe",
     killWinwsHint:
@@ -955,6 +981,10 @@ const en: Dict = {
     saved: "Saved",
     error: "Error",
     tuneCancelled: "Tuning stopped",
+    strategyReverted:
+      "The strategy did not restore access — reverted to the previous one",
+    strategyNoConn:
+      "Strategy applied, but sites are not responding yet — check diagnostics",
     hostsSaved: "hosts saved",
     hostsBackedUp: "Backup created",
     hostsRestored: "hosts restored",

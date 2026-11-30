@@ -1,6 +1,43 @@
 use std::path::PathBuf;
 
+/// True when the build should keep everything next to the executable instead
+/// of in `%LOCALAPPDATA%\ZapretNova`. Triggered by the `--portable` flag, the
+/// `ZAPRET_NOVA_PORTABLE` environment variable, or a marker file placed next to
+/// the exe (`portable.txt` / `zapret-nova.portable`).
+pub fn portable() -> bool {
+    if std::env::var_os("ZAPRET_NOVA_PORTABLE").is_some() {
+        return true;
+    }
+    if std::env::args().any(|a| a == "--portable") {
+        return true;
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+    {
+        for marker in ["portable.txt", "zapret-nova.portable", "portable"] {
+            if dir.join(marker).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn data_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("ZAPRET_NOVA_HOME") {
+        let p = PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&p);
+        return p;
+    }
+    if portable() {
+        // Everything (config, engine, logs) lives beside the executable.
+        let p = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        return p;
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));

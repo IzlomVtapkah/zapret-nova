@@ -58,6 +58,10 @@ export interface Config {
   updateCheckInterval: number;
   lastUpdateCheck: number | null;
   notifiedUpdates: string;
+  resumeBypass: string | null;
+  dohEnabled: boolean;
+  ipv6Disabled: boolean;
+  tuneCustomOnly: boolean;
 }
 
 export interface TgStatus {
@@ -78,6 +82,7 @@ export interface TgRelease {
   url: string;
   size: number;
   published: string;
+  digest: string | null;
 }
 
 export interface EngineInfo {
@@ -105,6 +110,12 @@ export interface Runtime {
   strategy: string | null;
   since: number | null;
   serviceInstalled: boolean;
+}
+
+export interface ApplyOutcome {
+  runtime: Runtime;
+  reachable: boolean;
+  reverted: boolean;
 }
 
 export interface Snapshot {
@@ -154,6 +165,7 @@ export interface TuneResult {
   summary: ProbeSummary;
   probes: Probe[];
   error: string | null;
+  speedKbps: number | null;
 }
 
 export interface TuneReport {
@@ -176,6 +188,7 @@ export interface Release {
   size: number;
   published: string;
   notes: string;
+  digest: string | null;
 }
 
 export interface AppRelease {
@@ -187,6 +200,7 @@ export interface AppRelease {
   published: string;
   current: string;
   available: boolean;
+  digest: string | null;
 }
 
 export interface PreviousRelease {
@@ -194,6 +208,7 @@ export interface PreviousRelease {
   name: string;
   url: string;
   size: number;
+  digest: string | null;
 }
 
 export interface UpdateScan {

@@ -54,6 +54,9 @@ pub struct TuneResult {
     pub summary: ProbeSummary,
     pub probes: Vec<Probe>,
     pub error: Option<String>,
+    /// Measured download throughput in kbit/s (best effort, may be absent).
+    #[serde(default)]
+    pub speed_kbps: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,6 +212,26 @@ pub async fn probe_quick(client: &reqwest::Client, custom: &[String]) -> Vec<Pro
     probes
 }
 
+/// Probes the built-in targets plus the user's sites, or only the user's sites
+/// when the custom profile is selected. Falls back to the built-in list when the
+/// custom profile is on but no valid custom site is configured.
+async fn probe_suite(
+    client: &reqwest::Client,
+    custom: &[String],
+    custom_only: bool,
+) -> Vec<Probe> {
+    if custom_only {
+        let probes = probe_custom(client, custom).await;
+        if !probes.is_empty() {
+            return probes;
+        }
+        return probe_all(client).await;
+    }
+    let mut probes = probe_all(client).await;
+    probes.extend(probe_custom(client, custom).await);
+    probes
+}
+
 pub fn summarize(probes: &[Probe]) -> ProbeSummary {
     let total = probes.len();
     let ok = probes.iter().filter(|p| p.ok).count();
@@ -219,6 +242,24 @@ pub fn summarize(probes: &[Probe]) -> ProbeSummary {
         Some(latencies.iter().sum::<u64>() / latencies.len() as u64)
     };
     ProbeSummary { ok, total, avg_ms }
+}
+
+/// Best-effort download throughput (kbit/s) through the current bypass.
+/// Uses Cloudflare's speed endpoint; a failure just returns None.
+pub async fn speed_kbps(client: &reqwest::Client) -> Option<u64> {
+    let url = "https://speed.cloudflare.com/__down?bytes=500000";
+    let started = Instant::now();
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let secs = started.elapsed().as_secs_f64();
+    if secs <= 0.0 || bytes.is_empty() {
+        return None;
+    }
+    let kbps = (bytes.len() as f64 * 8.0 / 1000.0 / secs) as u64;
+    Some(kbps)
 }
 
 fn score_of(summary: &ProbeSummary) -> f64 {
@@ -259,6 +300,8 @@ pub async fn run(
     exe: String,
     cwd: String,
     service_name: String,
+    custom_sites: Vec<String>,
+    custom_only: bool,
 ) -> Result<TuneReport, String> {
     let client = host::ensure(&app).await?;
     let http = http_probe_client();
@@ -273,7 +316,7 @@ pub async fn run(
 
     emit(serde_json::json!({ "phase": "baseline" }));
     stop_bypass(&client, &service_name).await?;
-    let baseline_probes = probe_all(&http).await;
+    let baseline_probes = probe_suite(&http, &custom_sites, custom_only).await;
     let baseline = summarize(&baseline_probes);
     emit(serde_json::json!({ "phase": "baseline-done", "summary": baseline }));
 
@@ -305,6 +348,7 @@ pub async fn run(
                 summary: ProbeSummary::default(),
                 probes: Vec::new(),
                 error: Some(err),
+                speed_kbps: None,
             },
             Ok(_) => {
                 tokio::time::sleep(Duration::from_millis(1600)).await;
@@ -320,17 +364,24 @@ pub async fn run(
                         summary: ProbeSummary::default(),
                         probes: Vec::new(),
                         error: Some("winws завершился сразу после запуска".into()),
+                        speed_kbps: None,
                     }
                 } else {
-                    let probes = probe_all(&http).await;
+                    let probes = probe_suite(&http, &custom_sites, custom_only).await;
                     let summary = summarize(&probes);
                     let score = score_of(&summary);
+                    let speed = if summary.ok > 0 {
+                        speed_kbps(&http).await
+                    } else {
+                        None
+                    };
                     TuneResult {
                         id: id.clone(),
                         score,
                         summary,
                         probes,
                         error: None,
+                        speed_kbps: speed,
                     }
                 }
             }

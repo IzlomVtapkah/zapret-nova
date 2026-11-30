@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppRelease,
+  ApplyOutcome,
   CleanResult,
   Config,
   DiagCheck,
@@ -23,6 +24,10 @@ export const api = {
     invoke<Snapshot>("engine_install", { version }),
   setConfig: (patch: Partial<Config>) => invoke<Config>("set_config", { patch }),
   start: (id: string, mode: string) => invoke<Runtime>("start_bypass", { id, mode }),
+  applySafe: (id: string, mode: string, checkSecs?: number) =>
+    invoke<ApplyOutcome>("apply_strategy_safe", { id, mode, checkSecs }),
+  applyNetworkTweaks: (dohEnabled: boolean, ipv6Disabled: boolean) =>
+    invoke<void>("apply_network_tweaks", { dohEnabled, ipv6Disabled }),
   stop: () => invoke<Runtime>("stop_bypass"),
   forceCleanup: () => invoke<Runtime>("force_cleanup"),
   diagnostics: () => invoke<DiagCheck[]>("run_diagnostics"),
@@ -63,8 +68,8 @@ export const api = {
   configReset: () => invoke<Config>("config_reset"),
   discordClean: () => invoke<CleanResult>("discord_clean"),
   updateCheck: () => invoke<AppRelease>("app_update_check"),
-  updateInstall: (url: string, name: string, version: string) =>
-    invoke<string>("app_update_install", { url, name, version }),
+  updateInstall: (url: string, name: string, version: string, digest?: string | null) =>
+    invoke<string>("app_update_install", { url, name, version, digest: digest ?? null }),
   updatesScan: () => invoke<UpdateScan>("updates_scan"),
   updateAll: () => invoke<string>("update_all"),
   engineRollback: () => invoke<Snapshot>("engine_rollback"),

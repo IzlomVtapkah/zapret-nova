@@ -103,6 +103,14 @@ pub struct Config {
     pub last_update_check: Option<u64>,
     /// Versions already announced, so one release is not reported over and over.
     pub notified_updates: String,
+    /// Strategy to bring back up on the next launch after an update stopped it.
+    pub resume_bypass: Option<String>,
+    /// Ask Windows to use DNS-over-HTTPS (best effort, needs administrator).
+    pub doh_enabled: bool,
+    /// Disable IPv6 at the system level so winws only sees IPv4 traffic.
+    pub ipv6_disabled: bool,
+    /// Probe only the user's own sites during auto-tune.
+    pub tune_custom_only: bool,
 }
 
 impl Default for Config {
@@ -142,6 +150,10 @@ impl Default for Config {
             update_check_interval: 12,
             last_update_check: None,
             notified_updates: String::new(),
+            resume_bypass: None,
+            doh_enabled: false,
+            ipv6_disabled: false,
+            tune_custom_only: false,
         }
     }
 }
@@ -175,6 +187,10 @@ impl Config {
         if let Some(v) = self.pending_update.as_ref() {
             let v = v.trim().trim_start_matches(['v', 'V']).to_string();
             self.pending_update = if v.is_empty() { None } else { Some(v) };
+        }
+        if let Some(v) = self.resume_bypass.as_ref() {
+            let v = v.trim().to_string();
+            self.resume_bypass = if v.is_empty() { None } else { Some(v) };
         }
         if crate::schedule::parse_hhmm(&self.schedule_on).is_none() {
             self.schedule_on = "18:00".into();

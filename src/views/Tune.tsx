@@ -1,7 +1,7 @@
 import type { Dict } from "../i18n";
-import type { Snapshot, TuneReport, TuneResult } from "../types";
+import type { Config, Snapshot, TuneReport, TuneResult } from "../types";
 import { Icon } from "../components/Icon";
-import { Spinner } from "../components/Ui";
+import { Spinner, Switch } from "../components/Ui";
 
 export type TuneState = {
   running: boolean;
@@ -22,6 +22,7 @@ type Props = {
   onStart: () => void;
   onCancel: () => void;
   onApply: (id: string) => void;
+  onPatch: (patch: Partial<Config>) => void;
 };
 
 function ScoreRow({
@@ -53,6 +54,7 @@ function ScoreRow({
         <div className="result-meta">
           {result.summary.ok}/{result.summary.total} ·{" "}
           {result.summary.avgMs != null ? `${result.summary.avgMs} ${t.common.ms}` : "—"}
+          {result.speedKbps != null ? ` · ${Math.round(result.speedKbps)} ${t.common.kbps}` : ""}
           {result.error ? ` · ${result.error}` : ""}
         </div>
       </div>
@@ -80,7 +82,7 @@ function ScoreRow({
   );
 }
 
-export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply }: Props) {
+export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply, onPatch }: Props) {
   const report = tune.report ?? snap.config.lastTune;
   const results = tune.running ? tune.partial : report?.results ?? [];
   const bestId = report?.best ?? null;
@@ -103,6 +105,16 @@ export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply }
             <p className="page-sub" style={{ margin: 0 }}>
               {t.tune.note}
             </p>
+            <div className="setting-row" style={{ paddingTop: 12 }}>
+              <div className="setting-text">
+                <b>{t.tune.customOnly}</b>
+                <p>{t.tune.customOnlyHint}</p>
+              </div>
+              <Switch
+                on={snap.config.tuneCustomOnly}
+                onChange={(v) => onPatch({ tuneCustomOnly: v })}
+              />
+            </div>
             {tune.running && (
               <>
                 <div className="progress">

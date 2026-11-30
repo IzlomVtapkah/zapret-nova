@@ -18,6 +18,8 @@ pub struct AppRelease {
     pub published: String,
     pub current: String,
     pub available: bool,
+    /// `sha256:<hex>` from the GitHub API when available.
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +29,46 @@ pub struct PreviousRelease {
     pub name: String,
     pub url: String,
     pub size: u64,
+    pub digest: Option<String>,
+}
+
+/// Hex SHA-256 of the given bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+/// Verifies downloaded bytes against a GitHub `digest` string such as
+/// `sha256:abc…`. A missing digest is accepted (older releases have none).
+pub fn verify_digest(bytes: &[u8], digest: Option<&str>) -> Result<(), String> {
+    let Some(raw) = digest else {
+        return Ok(());
+    };
+    let expected = raw
+        .trim()
+        .strip_prefix("sha256:")
+        .unwrap_or(raw.trim())
+        .to_ascii_lowercase();
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let actual = sha256_hex(bytes);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err("Скачанный файл повреждён: контрольная сумма не совпала".into())
+    }
+}
+
+/// Reads the `digest` field of a GitHub release asset.
+fn asset_digest(asset: &serde_json::Value) -> Option<String> {
+    asset
+        .get("digest")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn version_parts(v: &str) -> Vec<u64> {
@@ -97,7 +139,7 @@ fn asset_name(asset: &serde_json::Value) -> String {
 
 /// Which file this build should download: the NSIS installer for a normal
 /// install, the portable executable for a copy running from anywhere else.
-fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
+fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64, Option<String>)> {
     let pick = if installed_build() {
         assets
             .iter()
@@ -127,6 +169,7 @@ fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
                 .unwrap_or_default()
                 .to_string(),
             asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+            asset_digest(asset),
         )
     })
 }
@@ -159,7 +202,7 @@ pub async fn check() -> Result<AppRelease, String> {
         .cloned()
         .unwrap_or_default();
 
-    let (name, url, size) = pick_asset(&assets).ok_or("В релизе нет файла для обновления")?;
+    let (name, url, size, digest) = pick_asset(&assets).ok_or("В релизе нет файла для обновления")?;
 
     Ok(AppRelease {
         available: is_newer(&version, &current),
@@ -178,6 +221,7 @@ pub async fn check() -> Result<AppRelease, String> {
             .unwrap_or_default()
             .to_string(),
         current,
+        digest,
     })
 }
 
@@ -211,7 +255,7 @@ pub async fn previous() -> Result<Option<PreviousRelease>, String> {
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        let Some((name, url, size)) = pick_asset(&assets) else {
+        let Some((name, url, size, digest)) = pick_asset(&assets) else {
             continue;
         };
         let candidate = PreviousRelease {
@@ -219,6 +263,7 @@ pub async fn previous() -> Result<Option<PreviousRelease>, String> {
             name,
             url,
             size,
+            digest,
         };
         let better = match &best {
             Some((best_tag, _)) => is_newer(&tag, best_tag),
@@ -231,7 +276,7 @@ pub async fn previous() -> Result<Option<PreviousRelease>, String> {
     Ok(best.map(|(_, release)| release))
 }
 
-pub async fn download(url: &str, name: &str) -> Result<PathBuf, String> {
+pub async fn download(url: &str, name: &str, digest: Option<&str>) -> Result<PathBuf, String> {
     if !url.starts_with("https://github.com/")
         && !url.starts_with("https://objects.githubusercontent.com/")
     {
@@ -252,6 +297,7 @@ pub async fn download(url: &str, name: &str) -> Result<PathBuf, String> {
     if bytes.is_empty() {
         return Err("Скачанный файл пуст".into());
     }
+    verify_digest(&bytes, digest)?;
     let file_name = Path::new(name)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -356,5 +402,18 @@ mod tests {
         assert!(body.is_ascii(), "update script must stay ASCII");
         assert!(body.contains("taskkill /IM zapret-nova.exe /F"));
         assert!(SETUP_TAIL.contains("/S /NS /R"));
+    }
+
+    #[test]
+    fn digest_is_checked() {
+        // Known SHA-256 of "abc".
+        let h = sha256_hex(b"abc");
+        assert_eq!(
+            h,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(verify_digest(b"abc", Some(&format!("sha256:{h}"))).is_ok());
+        assert!(verify_digest(b"abc", None).is_ok());
+        assert!(verify_digest(b"abc", Some("sha256:0000")).is_err());
     }
 }

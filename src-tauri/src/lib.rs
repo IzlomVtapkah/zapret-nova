@@ -236,6 +236,7 @@ async fn engine_install(
         }
         *busy = Some("engine".into());
     }
+    let resume = running_state(&app).await;
     let result = async {
         // WinDivert holds the binaries, so stop the bypass before swapping files.
         if let Some(client) = state.host.lock().await.clone() {
@@ -263,6 +264,10 @@ async fn engine_install(
             }
             config::save(&cfg);
             *state.cfg.0.lock().unwrap() = cfg;
+            // Bring the bypass back if it was on before the update.
+            if let Some((id, mode)) = resume {
+                let _ = start_impl(&app, id, mode).await;
+            }
             get_snapshot(state).await
         }
         Err(err) => Err(err),
@@ -520,6 +525,35 @@ async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
     Ok(rt)
 }
 
+/// Returns the strategy id and mode of the bypass that is running right now.
+async fn running_state(app: &AppHandle) -> Option<(String, String)> {
+    let state = app.state::<AppState>();
+    let rt = runtime_now(&state).await;
+    if !rt.running {
+        return None;
+    }
+    let id = rt
+        .strategy
+        .clone()
+        .or_else(|| state.cfg.0.lock().unwrap().selected_strategy.clone())?;
+    let mode = if rt.mode == "service" { "service" } else { "host" }.to_string();
+    Some((id, mode))
+}
+
+/// Records the running strategy so the next launch can bring it back after an
+/// update stopped it (engine swap in-session or the app installer relaunch).
+async fn remember_resume(app: &AppHandle) {
+    let Some((id, _)) = running_state(app).await else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let mut cfg = state.cfg.0.lock().unwrap();
+    if cfg.resume_bypass.is_none() {
+        cfg.resume_bypass = Some(id);
+        config::save(&cfg);
+    }
+}
+
 async fn toggle_impl(app: &AppHandle) {
     let state = app.state::<AppState>();
     let rt = runtime_now(&state).await;
@@ -550,6 +584,107 @@ async fn start_bypass(
 #[tauri::command]
 async fn stop_bypass(app: AppHandle, _state: State<'_, AppState>) -> Result<Runtime, String> {
     stop_impl(&app).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplyOutcome {
+    runtime: Runtime,
+    reachable: bool,
+    reverted: bool,
+}
+
+/// Applies a strategy, verifies connectivity within `check_secs` (default 15)
+/// and automatically falls back to the previous one when the new strategy
+/// leaves the user offline (A/B trial).
+#[tauri::command]
+async fn apply_strategy_safe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    mode: String,
+    check_secs: Option<u64>,
+) -> Result<ApplyOutcome, String> {
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if busy.is_some() {
+            return Err("Другая операция уже выполняется".into());
+        }
+        *busy = Some("apply".into());
+    }
+    let previous = running_state(&app).await;
+    let original_selected = state.cfg.0.lock().unwrap().selected_strategy.clone();
+
+    let result = async {
+        let rt = start_impl(&app, id.clone(), mode.clone()).await?;
+
+        let deadline = now_secs() + check_secs.unwrap_or(15).clamp(5, 60);
+        let mut reachable = false;
+        loop {
+            let (count, total) = netmon::reachability().await;
+            if total > 0 && count > 0 {
+                reachable = true;
+                break;
+            }
+            if now_secs() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+
+        if reachable {
+            return Ok(ApplyOutcome {
+                runtime: rt,
+                reachable: true,
+                reverted: false,
+            });
+        }
+
+        // The new strategy did not restore connectivity — go back.
+        if let Some((prev_id, prev_mode)) = previous {
+            let _ = start_impl(&app, prev_id, prev_mode).await;
+            Ok(ApplyOutcome {
+                runtime: runtime_now(&state).await,
+                reachable: false,
+                reverted: true,
+            })
+        } else {
+            let _ = stop_impl(&app).await;
+            {
+                let mut cfg = state.cfg.0.lock().unwrap();
+                cfg.selected_strategy = original_selected;
+                config::save(&cfg);
+            }
+            Ok(ApplyOutcome {
+                runtime: runtime_now(&state).await,
+                reachable: false,
+                reverted: false,
+            })
+        }
+    }
+    .await;
+
+    *state.busy.lock().unwrap() = None;
+    refresh_tray(&app);
+    result
+}
+
+/// Applies the DoH / IPv6 toggles to Windows through the elevated helper.
+#[tauri::command]
+async fn apply_network_tweaks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    doh_enabled: bool,
+    ipv6_disabled: bool,
+) -> Result<(), String> {
+    let client = host_client(&app, &state).await?;
+    client
+        .call(serde_json::json!({ "cmd": "doh", "enable": doh_enabled }))
+        .await?;
+    client
+        .call(serde_json::json!({ "cmd": "ipv6", "enable": !ipv6_disabled }))
+        .await?;
+    Ok(())
 }
 
 /// Force-stops every winws.exe process and removes the Windows service.
@@ -589,9 +724,15 @@ async fn run_diagnostics(state: State<'_, AppState>) -> Result<Vec<diag::Check>,
 #[tauri::command]
 async fn run_tune(
     app: AppHandle,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     ids: Vec<String>,
 ) -> Result<TuneReport, String> {
+    tune_now(&app, ids).await
+}
+
+/// Shared by the Tune tab and the tray "Auto-tune" action.
+async fn tune_now(app: &AppHandle, ids: Vec<String>) -> Result<TuneReport, String> {
+    let state = app.state::<AppState>();
     {
         let mut busy = state.busy.lock().unwrap();
         if busy.is_some() {
@@ -613,6 +754,8 @@ async fn run_tune(
         exe,
         cwd,
         SERVICE_NAME.to_string(),
+        cfg.custom_sites.clone(),
+        cfg.tune_custom_only,
     )
     .await;
 
@@ -623,9 +766,9 @@ async fn run_tune(
         cfg.last_tune = Some(report.clone());
         config::save(&cfg);
         *state.cfg.0.lock().unwrap() = cfg;
-        refresh_tray(&app);
+        refresh_tray(app);
     }
-    accumulate_uptime(&app);
+    accumulate_uptime(app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
     result
@@ -782,6 +925,20 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
+    let check = MenuItem::with_id(
+        app,
+        "tray-check",
+        if ru { "Проверить обход" } else { "Check bypass" },
+        true,
+        None::<&str>,
+    )?;
+    let autotune = MenuItem::with_id(
+        app,
+        "tray-autotune",
+        if ru { "Автоподбор" } else { "Auto-tune" },
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(
         app,
@@ -819,7 +976,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     Menu::with_items(
         app,
-        &[&show, &toggle, &compact, &tg, &submenu, &separator, &quit],
+        &[&show, &toggle, &check, &autotune, &compact, &tg, &submenu, &separator, &quit],
     )
 }
 
@@ -828,27 +985,61 @@ fn refresh_tray(app: &AppHandle) {
         if let Some(tray) = app.tray_by_id("main") {
             let _ = tray.set_menu(Some(menu));
 
-            let (running, busy) = app
+            let (running, busy, ru, strategy, since) = app
                 .try_state::<AppState>()
                 .map(|s| {
+                    let cfg = s.cfg.0.lock().unwrap();
+                    let active = s.active_strategy.lock().unwrap().clone();
+                    let since = *s.started_at.lock().unwrap();
+                    let running = active.is_some();
+                    let name = active
+                        .clone()
+                        .or_else(|| cfg.selected_strategy.clone())
+                        .and_then(|id| strategies_for(&cfg).into_iter().find(|x| x.id == id))
+                        .map(|x| x.name)
+                        .unwrap_or_else(|| "—".to_string());
                     (
-                        s.active_strategy.lock().unwrap().is_some(),
+                        running,
                         s.busy.lock().unwrap().is_some(),
+                        cfg.locale != "en",
+                        name,
+                        since,
                     )
                 })
-                .unwrap_or((false, false));
-            let ru = app
-                .try_state::<AppState>()
-                .map(|s| s.cfg.0.lock().unwrap().locale != "en")
-                .unwrap_or(true);
+                .unwrap_or((false, false, true, "—".to_string(), None));
+
+            let uptime = since
+                .map(|s| now_secs().saturating_sub(s))
+                .filter(|_| running);
             let tip = if busy {
-                if ru { "Zapret Nova — выполняется…" } else { "Zapret Nova — working…" }
+                if ru { "Zapret Nova — выполняется…".to_string() } else { "Zapret Nova — working…".to_string() }
             } else if running {
-                if ru { "Zapret Nova — обход включён" } else { "Zapret Nova — bypass on" }
+                let up = uptime
+                    .map(|s| {
+                        let m = s / 60;
+                        let h = m / 60;
+                        if h > 0 {
+                            format!("{h}ч {m:02}м")
+                        } else {
+                            format!("{m}м")
+                        }
+                    })
+                    .unwrap_or_default();
+                if ru {
+                    if up.is_empty() {
+                        format!("Zapret Nova — обход включён · {strategy}")
+                    } else {
+                        format!("Zapret Nova — обход включён · {strategy} · {up}")
+                    }
+                } else if up.is_empty() {
+                    format!("Zapret Nova — bypass on · {strategy}")
+                } else {
+                    format!("Zapret Nova — bypass on · {strategy} · {up}")
+                }
             } else if ru {
-                "Zapret Nova — обход выключен"
+                "Zapret Nova — обход выключен".to_string()
             } else {
-                "Zapret Nova — bypass off"
+                "Zapret Nova — bypass off".to_string()
             };
             let _ = tray.set_icon(Some(status_icon(running, busy)));
             let _ = tray.set_tooltip(Some(tip));
@@ -869,6 +1060,56 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
         "tray-tg" => {
             show_main(app);
             let _ = app.emit("goto-tab", "telegram");
+        }
+        "tray-check" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let custom = {
+                    let state = app.state::<AppState>();
+                    state.cfg.0.lock().unwrap().custom_sites.clone()
+                };
+                let http = autotune::http_probe_client();
+                let probes = autotune::probe_quick(&http, &custom).await;
+                let summary = autotune::summarize(&probes);
+                let ru = {
+                    let state = app.state::<AppState>();
+                    state.cfg.0.lock().unwrap().locale != "en"
+                };
+                let body = if ru {
+                    format!("Доступно {}/{} сайтов", summary.ok, summary.total)
+                } else {
+                    format!("{}/{} sites reachable", summary.ok, summary.total)
+                };
+                notify(&app, "Zapret Nova", &body);
+                let _ = app.emit(
+                    "quick-check-done",
+                    serde_json::json!({ "summary": summary, "probes": probes }),
+                );
+            });
+        }
+        "tray-autotune" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                match tune_now(&app, Vec::new()).await {
+                    Ok(report) => {
+                        let best = report.best.clone().unwrap_or_default();
+                        let ru = {
+                            let state = app.state::<AppState>();
+                            state.cfg.0.lock().unwrap().locale != "en"
+                        };
+                        let body = if best.is_empty() {
+                            if ru { "Автоподбор завершён".to_string() } else { "Auto-tune finished".to_string() }
+                        } else if ru {
+                            format!("Лучшая стратегия: {best}")
+                        } else {
+                            format!("Best strategy: {best}")
+                        };
+                        notify(&app, "Zapret Nova", &body);
+                        let _ = app.emit("goto-tab", "tune");
+                    }
+                    Err(e) => notify(&app, "Zapret Nova", &e),
+                }
+            });
         }
         "tray-quit" => {
             let app = app.clone();
@@ -1052,6 +1293,8 @@ async fn test_strategy(
                 exe,
                 cwd,
                 SERVICE_NAME.to_string(),
+                cfg.custom_sites.clone(),
+                cfg.tune_custom_only,
             )
             .await
         }
@@ -1460,9 +1703,11 @@ async fn app_update_install(
     url: String,
     name: String,
     version: String,
+    digest: Option<String>,
 ) -> Result<String, String> {
     let setup = name.to_ascii_lowercase().ends_with("-setup.exe");
-    let path = update::download(&url, &name).await?;
+    let path = update::download(&url, &name, digest.as_deref()).await?;
+    remember_resume(&app).await;
     {
         // The next start compares this with its own version and reports the
         // outcome, because the UI is gone by the time the installer runs.
@@ -1563,6 +1808,7 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
             "update-progress",
             serde_json::json!({ "component": "engine", "stage": "start" }),
         );
+        let resume = running_state(&app).await;
         if let Some(client) = state.host.lock().await.clone() {
             let _ = client
                 .call(serde_json::json!({ "cmd": "service", "op": "stop", "name": SERVICE_NAME }))
@@ -1583,6 +1829,9 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
         }
         config::save(&cfg);
         *state.cfg.0.lock().unwrap() = cfg;
+        if let Some((id, mode)) = resume {
+            let _ = start_impl(&app, id, mode).await;
+        }
         done.push("engine".into());
     }
 
@@ -1616,13 +1865,14 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
             serde_json::json!({ "component": "app", "stage": "start" }),
         );
         let setup = rel.name.to_ascii_lowercase().ends_with("-setup.exe");
-        let path = match update::download(&rel.url, &rel.name).await {
+        let path = match update::download(&rel.url, &rel.name, rel.digest.as_deref()).await {
             Ok(path) => path,
             Err(e) => {
                 *state.busy.lock().unwrap() = None;
                 return Err(e);
             }
         };
+        remember_resume(&app).await;
         {
             let mut cfg = state.cfg.0.lock().unwrap();
             cfg.pending_update = Some(rel.version.clone());
@@ -1649,6 +1899,7 @@ async fn engine_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<S
         }
         *busy = Some("engine".into());
     }
+    let resume = running_state(&app).await;
     let result = async {
         if let Some(client) = state.host.lock().await.clone() {
             let _ = client
@@ -1672,6 +1923,9 @@ async fn engine_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<S
     }
     config::save(&cfg);
     *state.cfg.0.lock().unwrap() = cfg;
+    if let Some((id, mode)) = resume {
+        let _ = start_impl(&app, id, mode).await;
+    }
     refresh_tray(&app);
     get_snapshot(state).await
 }
@@ -2246,6 +2500,35 @@ pub fn run() {
 
             let _ = autostart::sync(cfg.run_at_login);
 
+            // Bring back a bypass that an update stopped, if it was on before.
+            let resume_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(2600)).await;
+                let state = resume_handle.state::<AppState>();
+                let (resume, mode) = {
+                    let mut cfg = state.cfg.0.lock().unwrap();
+                    (cfg.resume_bypass.take(), cfg.mode.clone())
+                };
+                let Some(id) = resume else {
+                    return;
+                };
+                {
+                    let mut cfg = state.cfg.0.lock().unwrap();
+                    cfg.resume_bypass = None;
+                    config::save(&cfg);
+                }
+                if state.busy.lock().unwrap().is_some() {
+                    return;
+                }
+                if !autotune::engine_ready() {
+                    return;
+                }
+                if runtime_now(&state).await.running {
+                    return;
+                }
+                let _ = start_impl(&resume_handle, id, mode).await;
+            });
+
             let launch_minimized =
                 cfg.start_minimized || std::env::args().any(|a| a == "--minimized");
             if launch_minimized {
@@ -2284,6 +2567,8 @@ pub fn run() {
             set_config,
             start_bypass,
             stop_bypass,
+            apply_strategy_safe,
+            apply_network_tweaks,
             force_cleanup,
             run_diagnostics,
             export_diagnostics,

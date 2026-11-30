@@ -706,6 +706,55 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
                 _ => json!({ "ok": false, "error": "неизвестная операция с hosts" }),
             }
         }
+        "doh" => {
+            // Best-effort DNS-over-HTTPS: EnableAutoDoh=2 turns it on for all
+            // Windows DNS servers that publish a DoH template.
+            let enable = req.get("enable").and_then(|v| v.as_bool()).unwrap_or(false);
+            let value = if enable { "2" } else { "0" };
+            let out = Command::new("reg.exe")
+                .args([
+                    "add",
+                    r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters",
+                    "/v",
+                    "EnableAutoDoh",
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    value,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .await;
+            match out {
+                Ok(o) => json!({ "ok": o.status.success(), "enabled": enable }),
+                Err(e) => json!({ "ok": false, "error": format!("reg.exe: {e}") }),
+            }
+        }
+        "ipv6" => {
+            // Disable IPv6 via DisabledComponents (0xFF) or restore it (0).
+            let enable = req.get("enable").and_then(|v| v.as_bool()).unwrap_or(true);
+            let value = if enable { "0" } else { "0xFF" };
+            let out = Command::new("reg.exe")
+                .args([
+                    "add",
+                    r"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters",
+                    "/v",
+                    "DisabledComponents",
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    value,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .await;
+            match out {
+                Ok(o) => json!({ "ok": o.status.success(), "enabled": enable }),
+                Err(e) => json!({ "ok": false, "error": format!("reg.exe: {e}") }),
+            }
+        }
         "exit" => {
             stop_child(shared).await;
             tokio::spawn(async {

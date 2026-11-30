@@ -47,6 +47,8 @@ pub struct TgRelease {
     pub url: String,
     pub size: u64,
     pub published: String,
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 fn exe() -> PathBuf {
@@ -199,6 +201,11 @@ pub async fn fetch_latest() -> Result<TgRelease, String> {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string(),
+        digest: asset
+            .get("digest")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     })
 }
 
@@ -229,6 +236,7 @@ pub async fn install(app: Option<&AppHandle>) -> Result<TgRelease, String> {
     if bytes.len() < 1_000_000 {
         return Err("Загруженный файл повреждён".into());
     }
+    crate::update::verify_digest(&bytes, rel.digest.as_deref())?;
     emit(app, "install", "распаковка");
     stop();
     let dest = exe();
