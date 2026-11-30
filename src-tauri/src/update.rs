@@ -20,6 +20,15 @@ pub struct AppRelease {
     pub available: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousRelease {
+    pub version: String,
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+}
+
 fn version_parts(v: &str) -> Vec<u64> {
     v.trim()
         .trim_start_matches(['v', 'V'])
@@ -44,6 +53,11 @@ fn is_newer(latest: &str, current: &str) -> bool {
         }
     }
     false
+}
+
+/// Shared with the engine updater so both compare versions the same way.
+pub(crate) fn is_newer_version(latest: &str, current: &str) -> bool {
+    is_newer(latest, current)
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -81,6 +95,42 @@ fn asset_name(asset: &serde_json::Value) -> String {
         .to_ascii_lowercase()
 }
 
+/// Which file this build should download: the NSIS installer for a normal
+/// install, the portable executable for a copy running from anywhere else.
+fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
+    let pick = if installed_build() {
+        assets
+            .iter()
+            .find(|a| asset_name(a).ends_with("-setup.exe"))
+    } else {
+        assets
+            .iter()
+            .find(|a| asset_name(a).ends_with("_portable.exe"))
+            .or_else(|| assets.iter().find(|a| asset_name(a).ends_with("-portable.exe")))
+    }
+    .or_else(|| {
+        assets
+            .iter()
+            .find(|a| asset_name(a).ends_with("-setup.exe"))
+    });
+
+    pick.map(|asset| {
+        (
+            asset
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Zapret.Nova-setup.exe")
+                .to_string(),
+            asset
+                .get("browser_download_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        )
+    })
+}
+
 pub async fn check() -> Result<AppRelease, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let value: serde_json::Value = client()?
@@ -109,40 +159,7 @@ pub async fn check() -> Result<AppRelease, String> {
         .cloned()
         .unwrap_or_default();
 
-    // The installer cannot be used to update a copy that sits outside its own
-    // folder, so such builds take the portable executable and swap it.
-    let pick = if installed_build() {
-        assets
-            .iter()
-            .find(|a| asset_name(a).ends_with("-setup.exe"))
-    } else {
-        assets
-            .iter()
-            .find(|a| asset_name(a).ends_with("_portable.exe"))
-            .or_else(|| assets.iter().find(|a| asset_name(a).ends_with("-portable.exe")))
-    }
-    .or_else(|| {
-        assets
-            .iter()
-            .find(|a| asset_name(a).ends_with("-setup.exe"))
-    });
-
-    let (name, url, size) = match pick {
-        Some(asset) => (
-            asset
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Zapret.Nova-setup.exe")
-                .to_string(),
-            asset
-                .get("browser_download_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
-        ),
-        None => return Err("В релизе нет файла для обновления".into()),
-    };
+    let (name, url, size) = pick_asset(&assets).ok_or("В релизе нет файла для обновления")?;
 
     Ok(AppRelease {
         available: is_newer(&version, &current),
@@ -162,6 +179,56 @@ pub async fn check() -> Result<AppRelease, String> {
             .to_string(),
         current,
     })
+}
+
+/// Returns the newest release that is older than the running build, so the
+/// user can go back one step. Uses the same asset choice as `check`.
+pub async fn previous() -> Result<Option<PreviousRelease>, String> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=50");
+    let value: serde_json::Value = client()?
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось получить список версий: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let mut best: Option<(String, PreviousRelease)> = None;
+    for release in value.as_array().cloned().unwrap_or_default() {
+        let tag = release
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim_start_matches('v')
+            .to_string();
+        if tag.is_empty() || !is_newer(&current, &tag) {
+            continue;
+        }
+        let assets = release
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let Some((name, url, size)) = pick_asset(&assets) else {
+            continue;
+        };
+        let candidate = PreviousRelease {
+            version: tag.clone(),
+            name,
+            url,
+            size,
+        };
+        let better = match &best {
+            Some((best_tag, _)) => is_newer(&tag, best_tag),
+            None => true,
+        };
+        if better {
+            best = Some((tag, candidate));
+        }
+    }
+    Ok(best.map(|(_, release)| release))
 }
 
 pub async fn download(url: &str, name: &str) -> Result<PathBuf, String> {

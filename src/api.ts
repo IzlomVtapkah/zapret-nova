@@ -13,6 +13,7 @@ import type {
   TgStatus,
   TuneReport,
   TuneResult,
+  UpdateScan,
 } from "./types";
 
 export const api = {
@@ -64,6 +65,10 @@ export const api = {
   updateCheck: () => invoke<AppRelease>("app_update_check"),
   updateInstall: (url: string, name: string, version: string) =>
     invoke<string>("app_update_install", { url, name, version }),
+  updatesScan: () => invoke<UpdateScan>("updates_scan"),
+  updateAll: () => invoke<string>("update_all"),
+  engineRollback: () => invoke<Snapshot>("engine_rollback"),
+  tgRollback: () => invoke<Snapshot>("tg_rollback"),
   notifyTest: () => invoke<void>("notify_test"),
   restartAdmin: () => invoke<void>("app_restart_admin"),
   currentNetwork: () => invoke<Network>("current_network"),

@@ -13,6 +13,11 @@ pub fn engine_dir() -> PathBuf {
     data_root().join("engine")
 }
 
+/// The engine tree that was in place before the last update. Kept for rollback.
+pub fn engine_prev_dir() -> PathBuf {
+    data_root().join("engine.prev")
+}
+
 pub fn engine_bin() -> PathBuf {
     engine_dir().join("bin")
 }

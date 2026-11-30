@@ -69,6 +69,15 @@ fn version_file() -> PathBuf {
     paths::tgproxy_dir().join(".version")
 }
 
+/// The executable replaced by the last update, kept for rollback.
+fn prev_exe() -> PathBuf {
+    paths::tgproxy_dir().join("TgWsProxy.prev.exe")
+}
+
+fn prev_version_file() -> PathBuf {
+    paths::tgproxy_dir().join(".version.prev")
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -226,12 +235,72 @@ pub async fn install(app: Option<&AppHandle>) -> Result<TgRelease, String> {
     let tmp = paths::tmp_dir().join(IMAGE);
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
     if dest.exists() {
+        // Keep the file we are about to replace so the user can roll back.
+        if std::fs::copy(&dest, prev_exe()).is_ok() {
+            if let Some(v) = std::fs::read_to_string(version_file())
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                let _ = std::fs::write(prev_version_file(), v);
+            }
+        }
         let _ = std::fs::remove_file(&dest);
     }
     std::fs::rename(&tmp, &dest).map_err(|e| format!("Не удалось установить прокси: {e}"))?;
     std::fs::write(version_file(), &rel.version).map_err(|e| e.to_string())?;
     emit(app, "done", &rel.version);
     Ok(rel)
+}
+
+pub fn rollback_available() -> bool {
+    prev_exe().is_file()
+}
+
+pub fn previous_version() -> Option<String> {
+    std::fs::read_to_string(prev_version_file())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Swaps the component back to the build it had before the last update.
+pub async fn rollback(app: Option<&AppHandle>) -> Result<String, String> {
+    if !rollback_available() {
+        return Err("Предыдущая версия компонента недоступна".into());
+    }
+    emit(app, "install", "возврат к предыдущей версии");
+    stop();
+    let dest = exe();
+    let prev = prev_exe();
+    let swap = paths::tgproxy_dir().join("TgWsProxy.swap.exe");
+    let _ = std::fs::remove_file(&swap);
+
+    if dest.exists() {
+        std::fs::copy(&dest, &swap).map_err(|e| format!("Не удалось сохранить текущую версию: {e}"))?;
+    }
+    std::fs::copy(&prev, &dest).map_err(|e| format!("Не удалось вернуть компонент: {e}"))?;
+    if swap.exists() {
+        let _ = std::fs::rename(&swap, &prev);
+    } else {
+        let _ = std::fs::remove_file(&prev);
+    }
+
+    let current = std::fs::read_to_string(version_file()).ok();
+    let old = std::fs::read_to_string(prev_version_file()).ok();
+    if let Some(old) = old.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = std::fs::write(version_file(), old);
+    }
+    if let Some(cur) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = std::fs::write(prev_version_file(), cur);
+    }
+
+    let version = std::fs::read_to_string(version_file())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    emit(app, "done", &version);
+    Ok(version)
 }
 
 /// Merges our keys into the upstream config, keeping everything else intact.

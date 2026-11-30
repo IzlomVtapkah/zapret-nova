@@ -263,7 +263,16 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
         }
         return Err(format!("Не удалось установить движок: {e}"));
     }
-    remove_tree_retry(&old);
+    // Keep the tree we just replaced as `engine.prev` so the user can roll
+    // back without a download. Only the newest previous tree is kept.
+    if moved_old {
+        let prev = paths::engine_prev_dir();
+        remove_tree_retry(&prev);
+        if rename_retry(&old, &prev).is_err() {
+            // Not fatal: the new engine works, rollback is just not offered.
+            remove_tree_retry(&old);
+        }
+    }
     let _ = std::fs::remove_dir_all(&extract_dir);
     let _ = std::fs::remove_file(&zip_path);
     copy_user_lists(&backup_lists, &engine);
@@ -278,14 +287,64 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
     Ok(release)
 }
 
+/// True when a complete tree from the previous update is still on disk.
+pub fn rollback_available() -> bool {
+    paths::engine_prev_dir().join("bin").join("winws.exe").is_file()
+}
+
+/// Version recorded inside the kept previous tree.
+pub fn previous_version() -> Option<String> {
+    std::fs::read_to_string(paths::engine_prev_dir().join(".version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Swaps the current engine with the tree kept from before the last update.
+/// Works offline and keeps both directions: after rolling back, the newer tree
+/// becomes `engine.prev`, so the same button switches back.
+pub async fn rollback(app: Option<&AppHandle>) -> Result<String, String> {
+    let engine = paths::engine_dir();
+    let prev = paths::engine_prev_dir();
+    if !rollback_available() {
+        return Err("Предыдущая версия движка недоступна".into());
+    }
+    emit_stage(app, "install", "Возврат к предыдущей версии движка");
+
+    // Lists belong to the user and survive updates, so carry them over.
+    let backup_lists = paths::tmp_dir().join("rollback-lists");
+    let _ = std::fs::remove_dir_all(&backup_lists);
+    copy_user_lists(&engine, &backup_lists);
+
+    let tmp = paths::data_root().join(format!("engine.rollback-{}", stamp()));
+    remove_tree_retry(&tmp);
+    rename_retry(&engine, &tmp).map_err(|e| format!("Не удалось заменить движок: {e}"))?;
+    if let Err(e) = rename_retry(&prev, &engine) {
+        let _ = rename_retry(&tmp, &engine);
+        return Err(format!("Не удалось вернуть движок: {e}"));
+    }
+    if rename_retry(&tmp, &prev).is_err() {
+        // The newer tree could not be kept; rollback still succeeded.
+        remove_tree_retry(&tmp);
+    }
+    copy_user_lists(&backup_lists, &engine);
+    let _ = std::fs::remove_dir_all(&backup_lists);
+    ensure_user_lists();
+
+    let version = paths::installed_version().unwrap_or_default();
+    if !paths::engine_bin().join("winws.exe").is_file() || !driver_ready() {
+        return Err("Возврат выполнен не полностью: нет bin/winws.exe или WinDivert64.sys".into());
+    }
+    emit_stage(app, "done", &version);
+    Ok(version)
+}
+
 fn stamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// Renames a path, retrying briefly: a driver still releasing its image or an
+}/// Renames a path, retrying briefly: a driver still releasing its image or an
 /// antivirus scan can block the move for a moment.
 fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last = None;
@@ -323,7 +382,10 @@ pub fn cleanup_stale() {
     if let Ok(entries) = std::fs::read_dir(paths::data_root()) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("engine.old") || name == "engine.new" {
+            if name.starts_with("engine.old")
+                || name == "engine.new"
+                || name.starts_with("engine.rollback")
+            {
                 remove_tree_retry(&entry.path());
             }
         }

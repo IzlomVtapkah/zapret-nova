@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { I18nContext, getDict } from "./i18n";
-import type { AppRelease, Config, DiagCheck, QuickCheck, Release, Snapshot } from "./types";
+import type { AppRelease, Config, DiagCheck, QuickCheck, Release, Snapshot, UpdateScan } from "./types";
 import { Icon } from "./components/Icon";
 import { Spinner, formatUptime } from "./components/Ui";
 import { Onboarding } from "./components/Onboarding";
@@ -13,6 +13,7 @@ import { DiagnosticsView } from "./views/Diagnostics";
 import { TelegramView } from "./views/Telegram";
 import { LogsView } from "./views/Logs";
 import { SettingsView } from "./views/Settings";
+import { UpdatesView } from "./views/Updates";
 
 type Tab =
   | "status"
@@ -21,6 +22,7 @@ type Tab =
   | "diagnostics"
   | "telegram"
   | "logs"
+  | "updates"
   | "settings";
 
 type Toast = { id: number; kind: "ok" | "err"; text: string };
@@ -43,6 +45,7 @@ const TABS: Tab[] = [
   "diagnostics",
   "telegram",
   "logs",
+  "updates",
   "settings",
 ];
 
@@ -69,6 +72,12 @@ export default function App() {
   const [appRelease, setAppRelease] = useState<AppRelease | null>(null);
   const [appChecking, setAppChecking] = useState(false);
   const [appUpdating, setAppUpdating] = useState(false);
+  const [updateScan, setUpdateScan] = useState<UpdateScan | null>(null);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [updateStage, setUpdateStage] = useState<{ component: string; stage: string } | null>(null);
+  const [tgBusy, setTgBusy] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminHidden, setAdminHidden] = useState(false);
   const [quick, setQuick] = useState<QuickCheck | null>(null);
@@ -150,13 +159,29 @@ export default function App() {
     [locale, toast],
   );
 
+  const refreshUpdates = useCallback(
+    async (silent = true) => {
+      setScanBusy(true);
+      try {
+        const scan = await api.updatesScan();
+        setUpdateScan(scan);
+        setAppRelease(scan.app?.available ? scan.app : null);
+        setLatest(scan.engineLatest);
+        if (!silent) {
+          const any = !!scan.app?.available || scan.engineAvailable || scan.tgAvailable;
+          toast("ok", any ? t.center.found : t.center.upToDate);
+        }
+      } catch (e) {
+        if (!silent) toast("err", String(e));
+      } finally {
+        setScanBusy(false);
+      }
+    },
+    [t.center.found, t.center.upToDate, toast],
+  );
+
   useEffect(() => {
-    checkAppUpdate(true);
-    // A silent engine check so the header can show "обновление движка".
-    api
-      .engineCheck()
-      .then((rel) => setLatest(rel))
-      .catch(() => void 0);
+    refreshUpdates(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -229,10 +254,20 @@ export default function App() {
           if (TABS.includes(ev.payload as Tab)) setTab(ev.payload as Tab);
         }),
       );
+      unlisteners.push(
+        await listen("updates-found", () => {
+          refreshUpdates(true);
+        }),
+      );
+      unlisteners.push(
+        await listen<{ component: string; stage: string }>("update-progress", (ev) => {
+          setUpdateStage(ev.payload);
+        }),
+      );
     };
     setup();
     return () => unlisteners.forEach((fn) => fn());
-  }, [refresh]);
+  }, [refresh, refreshUpdates]);
 
   useEffect(() => {
     if (snap?.runtime.running) setHostLost(false);
@@ -304,6 +339,7 @@ export default function App() {
       setLogs(next.logs);
       toast("ok", t.toasts.engineInstalled);
       setLatest(null);
+      await refreshUpdates(true);
     } catch (e) {
       toast("err", String(e));
     } finally {
@@ -396,6 +432,77 @@ export default function App() {
     }
   };
 
+  const updateEverything = async () => {
+    setUpdatingAll(true);
+    setUpdateStage(null);
+    try {
+      await api.updateAll();
+      toast("ok", t.center.done);
+      await refreshUpdates(true);
+      await refresh();
+    } catch (e) {
+      toast("err", String(e));
+    } finally {
+      setUpdatingAll(false);
+      setUpdateStage(null);
+    }
+  };
+
+  const installTg = async () => {
+    setTgBusy(true);
+    try {
+      const next = await api.tgInstall();
+      setSnap(next);
+      toast("ok", t.toasts.tgInstalled);
+      await refreshUpdates(true);
+    } catch (e) {
+      toast("err", String(e));
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const rollbackEngine = async () => {
+    setRollbackBusy(true);
+    try {
+      const next = await api.engineRollback();
+      setSnap(next);
+      setLogs(next.logs);
+      toast("ok", t.center.done);
+      await refreshUpdates(true);
+    } catch (e) {
+      toast("err", String(e));
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
+
+  const rollbackTg = async () => {
+    setRollbackBusy(true);
+    try {
+      const next = await api.tgRollback();
+      setSnap(next);
+      toast("ok", t.center.done);
+      await refreshUpdates(true);
+    } catch (e) {
+      toast("err", String(e));
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
+
+  const rollbackApp = async () => {
+    const prev = updateScan?.appPrevious;
+    if (!prev) return;
+    setRollbackBusy(true);
+    try {
+      await api.updateInstall(prev.url, prev.name, prev.version);
+    } catch (e) {
+      toast("err", String(e));
+      setRollbackBusy(false);
+    }
+  };
+
   if (!snap) {
     return (
       <div style={{ display: "grid", placeItems: "center", height: "100vh" }}>
@@ -421,11 +528,9 @@ export default function App() {
     );
   }
 
-  const engineOutdated = !!(
-    latest &&
-    snap.engine.version &&
-    latest.version !== snap.engine.version
-  );
+  const engineOutdated = updateScan
+    ? updateScan.engineAvailable
+    : !!(latest && snap.engine.version && latest.version !== snap.engine.version);
   const updateChip = appRelease
     ? { label: `v${appRelease.version}`, title: t.updates.chipApp, app: true }
     : engineOutdated && latest
@@ -439,6 +544,7 @@ export default function App() {
     { id: "diagnostics", label: t.nav.diagnostics, icon: "stethoscope" },
     { id: "telegram", label: t.nav.telegram, icon: "send" },
     { id: "logs", label: t.nav.logs, icon: "terminal" },
+    { id: "updates", label: t.nav.updates, icon: "download" },
     { id: "settings", label: t.nav.settings, icon: "settings" },
   ];
 
@@ -449,6 +555,7 @@ export default function App() {
     diagnostics: { title: t.diag.title, sub: t.diag.subtitle },
     telegram: { title: t.telegram.title, sub: t.telegram.subtitle },
     logs: { title: t.logs.title, sub: t.logs.subtitle },
+    updates: { title: t.center.title, sub: t.center.subtitle },
     settings: { title: t.settings.title, sub: "" },
   };
 
@@ -477,7 +584,9 @@ export default function App() {
                 {n.label}
                 {n.badge != null && n.badge > 0 && <span className="nav-badge">{n.badge}</span>}
                 {n.id === "status" && snap.runtime.running && <span className="dot ok" />}
-                {n.id === "settings" && updateChip && <span className="dot warn" />}
+                {(n.id === "settings" || n.id === "updates") && updateChip && (
+                  <span className="dot warn" />
+                )}
               </button>
             ))}
           </nav>
@@ -659,6 +768,29 @@ export default function App() {
               onConfigReplaced={(cfg) =>
                 setSnap((s) => (s ? { ...s, config: cfg } : s))
               }
+            />
+          )}
+
+          {tab === "updates" && (
+            <UpdatesView
+              snap={snap}
+              t={t}
+              scan={updateScan}
+              scanBusy={scanBusy}
+              updateStage={updateStage}
+              updatingAll={updatingAll || rollbackBusy}
+              appUpdating={appUpdating}
+              engineInstalling={installing}
+              tgBusy={tgBusy}
+              onPatch={patch}
+              onScan={() => refreshUpdates(false)}
+              onUpdateAll={updateEverything}
+              onUpdateApp={installAppUpdate}
+              onUpdateEngine={installEngine}
+              onUpdateTg={installTg}
+              onRollbackApp={rollbackApp}
+              onRollbackEngine={rollbackEngine}
+              onRollbackTg={rollbackTg}
             />
           )}
         </main>

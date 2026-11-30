@@ -31,22 +31,23 @@
   редактор `hosts`, резервная копия и сброс настроек.
 - **Telegram-прокси** — встроенная установка и запуск [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 - **Трей и компактный режим** — управление из трея, мини-окно поверх других окон.
-- **Уведомления и автообновление** — тосты Windows и обновление приложения с GitHub Releases.
+- **Уведомления и обновления** — тосты Windows, центр обновлений для приложения, движка и
+  Telegram-прокси, авто-проверка, откат на прошлую версию и установка с GitHub Releases.
 - Работает с одним запросом прав администратора за сессию. Есть режим службы (обход при
   загрузке Windows).
 
 ## Установка
 
-1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.2.8_x64-setup.exe`**.
+1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.2.9_x64-setup.exe`**.
 2. Запусти. Если Windows SmartScreen предупредит — **«Подробнее» → «Выполнить в любом случае»**.
 
-Можно и без установки: скачай **`Zapret.Nova_0.2.8_x64_portable.exe`** и запускай откуда угодно.
+Можно и без установки: скачай **`Zapret.Nova_0.2.9_x64_portable.exe`** и запускай откуда угодно.
 
 Установить через **Winget** (манифесты лежат в `packaging/winget`, в официальный репозиторий
 попадут после проверки PR):
 
 ```powershell
-winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.2.8
+winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.2.9
 ```
 
 **Нужно:** Windows 10/11 x64 и права администратора для включения обхода.

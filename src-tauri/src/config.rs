@@ -95,6 +95,14 @@ pub struct Config {
     /// Version the updater was about to install; checked on the next start to
     /// tell the user whether the update really happened.
     pub pending_update: Option<String>,
+    /// Periodic background check for new app/engine releases.
+    pub update_check_enabled: bool,
+    /// Hours between automatic checks (6, 12 or 24).
+    pub update_check_interval: u32,
+    /// Unix time of the last automatic check.
+    pub last_update_check: Option<u64>,
+    /// Versions already announced, so one release is not reported over and over.
+    pub notified_updates: String,
 }
 
 impl Default for Config {
@@ -130,6 +138,10 @@ impl Default for Config {
             onboarded: false,
             stats: Stats::default(),
             pending_update: None,
+            update_check_enabled: true,
+            update_check_interval: 12,
+            last_update_check: None,
+            notified_updates: String::new(),
         }
     }
 }
@@ -147,6 +159,7 @@ impl Config {
             self.hotkey = "Ctrl+Alt+Z".into();
         }
         self.watchdog_interval = self.watchdog_interval.clamp(10, 900);
+        self.update_check_interval = self.update_check_interval.clamp(1, 168);
         if !matches!(self.locale.as_str(), "ru" | "en") {
             self.locale = "ru".into();
         }

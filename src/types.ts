@@ -54,6 +54,10 @@ export interface Config {
   scheduleOff: string;
   onboarded: boolean;
   stats: Stats;
+  updateCheckEnabled: boolean;
+  updateCheckInterval: number;
+  lastUpdateCheck: number | null;
+  notifiedUpdates: string;
 }
 
 export interface TgStatus {
@@ -183,6 +187,30 @@ export interface AppRelease {
   published: string;
   current: string;
   available: boolean;
+}
+
+export interface PreviousRelease {
+  version: string;
+  name: string;
+  url: string;
+  size: number;
+}
+
+export interface UpdateScan {
+  app: AppRelease | null;
+  appPrevious: PreviousRelease | null;
+  appError: string | null;
+  engineLatest: Release | null;
+  engineCurrent: string | null;
+  engineAvailable: boolean;
+  enginePrev: string | null;
+  engineError: string | null;
+  tgLatest: TgRelease | null;
+  tgCurrent: string | null;
+  tgAvailable: boolean;
+  tgInstalled: boolean;
+  tgPrev: string | null;
+  tgError: string | null;
 }
 
 export interface CleanResult {

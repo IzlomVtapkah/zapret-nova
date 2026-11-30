@@ -304,6 +304,12 @@ async fn set_config(
     let mut cfg: Config = serde_json::from_value(current).map_err(|e| e.to_string())?;
     cfg.normalize();
     let prev = state.cfg.0.lock().unwrap().clone();
+    if cfg.update_check_enabled != prev.update_check_enabled
+        || cfg.update_check_interval != prev.update_check_interval
+    {
+        // A new setting applies right away instead of after the old interval.
+        cfg.last_update_check = None;
+    }
     if cfg.run_at_login != prev.run_at_login {
         autostart::sync(cfg.run_at_login)?;
     }
@@ -672,25 +678,64 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// Small coloured dot for the notification area: green when the bypass is on,
-/// grey when it is off and amber while something is in progress.
+/// Notification-area icon: a rounded tile in the status colour with a white
+/// lightning bolt. Green = bypass on, grey = off, amber = busy.
 fn status_icon(running: bool, busy: bool) -> Image<'static> {
-    let mut rgba = vec![0u8; 32 * 32 * 4];
+    fn in_poly(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
+        let mut inside = false;
+        let mut j = poly.len() - 1;
+        for i in 0..poly.len() {
+            let (xi, yi) = poly[i];
+            let (xj, yj) = poly[j];
+            if (yi > y) != (yj > y)
+                && x < (xj - xi) * (y - yi) / (yj - yi) + xi
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    const BOLT: [(f32, f32); 6] = [
+        (19.6, 2.6),
+        (8.4, 18.2),
+        (14.8, 18.2),
+        (12.4, 29.4),
+        (23.6, 13.8),
+        (17.2, 13.8),
+    ];
     let (r, g, b) = if busy {
         (245u8, 158u8, 11u8)
     } else if running {
-        (61u8, 220u8, 132u8)
+        (34u8, 197u8, 94u8)
     } else {
-        (120u8, 128u8, 140u8)
+        (100u8, 116u8, 139u8)
     };
+    let mut rgba = vec![0u8; 32 * 32 * 4];
     for y in 0..32u32 {
         for x in 0..32u32 {
-            let dx = x as f32 + 0.5 - 16.0;
-            let dy = y as f32 + 0.5 - 16.0;
-            let d2 = dx * dx + dy * dy;
-            if d2 <= 13.5 * 13.5 {
-                let alpha = if d2 > 12.0 * 12.0 { 170 } else { 255 };
-                let idx = ((y * 32 + x) * 4) as usize;
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let idx = ((y * 32 + x) * 4) as usize;
+            // Signed distance to a rounded square, for a soft edge.
+            let qx = (px - 16.0).abs() - 7.0;
+            let qy = (py - 16.0).abs() - 7.0;
+            let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 6.0;
+            if dist > 0.5 {
+                continue;
+            }
+            let alpha = if dist > -0.5 {
+                ((0.5 - dist) * 255.0).clamp(0.0, 255.0) as u8
+            } else {
+                255
+            };
+            if in_poly(px, py, &BOLT) {
+                rgba[idx] = 250;
+                rgba[idx + 1] = 250;
+                rgba[idx + 2] = 252;
+                rgba[idx + 3] = 255;
+            } else {
                 rgba[idx] = r;
                 rgba[idx + 1] = g;
                 rgba[idx + 2] = b;
@@ -1431,6 +1476,302 @@ async fn app_update_install(
     Ok(path.to_string_lossy().to_string())
 }
 
+/// One card for every updatable piece: the app, the engine and the proxy.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct UpdateScan {
+    app: Option<update::AppRelease>,
+    app_previous: Option<update::PreviousRelease>,
+    app_error: Option<String>,
+    engine_latest: Option<engine::Release>,
+    engine_current: Option<String>,
+    engine_available: bool,
+    engine_prev: Option<String>,
+    engine_error: Option<String>,
+    tg_latest: Option<tgproxy::TgRelease>,
+    tg_current: Option<String>,
+    tg_available: bool,
+    tg_installed: bool,
+    tg_prev: Option<String>,
+    tg_error: Option<String>,
+}
+
+#[tauri::command]
+async fn updates_scan(state: State<'_, AppState>) -> Result<UpdateScan, String> {
+    let cfg = state.cfg.0.lock().unwrap().clone();
+    let (app, previous, engine, tg) = tokio::join!(
+        update::check(),
+        update::previous(),
+        engine::fetch_latest(),
+        tgproxy::fetch_latest()
+    );
+
+    let engine_current = paths::installed_version();
+    let engine_available = match (&engine, &engine_current) {
+        (Ok(rel), Some(cur)) => {
+            autotune::engine_ready() && update::is_newer_version(&rel.version, cur)
+        }
+        _ => false,
+    };
+    let tg_state = tgproxy::status(&cfg);
+    let tg_available = match (&tg, &tg_state.version) {
+        (Ok(rel), Some(cur)) => tg_state.installed && update::is_newer_version(&rel.version, cur),
+        _ => false,
+    };
+
+    Ok(UpdateScan {
+        app: app.as_ref().ok().cloned(),
+        app_previous: previous.as_ref().ok().and_then(|v| v.clone()),
+        app_error: app.err(),
+        engine_latest: engine.as_ref().ok().cloned(),
+        engine_current,
+        engine_available,
+        engine_prev: engine::previous_version(),
+        engine_error: engine.err(),
+        tg_latest: tg.as_ref().ok().cloned(),
+        tg_current: tg_state.version,
+        tg_available,
+        tg_installed: tg_state.installed,
+        tg_prev: tgproxy::previous_version(),
+        tg_error: tg.err(),
+    })
+}
+
+/// Updates engine and proxy in turn, then hands over to the app installer,
+/// which closes the window. Progress is reported through `update-progress`.
+#[tauri::command]
+async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if busy.is_some() {
+            return Err("Другая операция уже выполняется".into());
+        }
+        *busy = Some("updates".into());
+    }
+    let mut done: Vec<String> = Vec::new();
+
+    // 1. Engine, if a newer build exists.
+    let engine_outdated = match engine::fetch_latest().await {
+        Ok(rel) => {
+            let current = paths::installed_version().unwrap_or_default();
+            autotune::engine_ready() && update::is_newer_version(&rel.version, &current)
+        }
+        Err(_) => false,
+    };
+    if engine_outdated {
+        let _ = app.emit(
+            "update-progress",
+            serde_json::json!({ "component": "engine", "stage": "start" }),
+        );
+        if let Some(client) = state.host.lock().await.clone() {
+            let _ = client
+                .call(serde_json::json!({ "cmd": "service", "op": "stop", "name": SERVICE_NAME }))
+                .await;
+            let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
+        }
+        if let Err(e) = engine::install(Some(&app), None).await {
+            *state.busy.lock().unwrap() = None;
+            return Err(format!("Движок: {e}"));
+        }
+        let mut cfg = state.cfg.0.lock().unwrap().clone();
+        let still_there = cfg
+            .selected_strategy
+            .as_ref()
+            .is_some_and(|sel| strategies_for(&cfg).iter().any(|s| &s.name == sel));
+        if !still_there {
+            cfg.selected_strategy = None;
+        }
+        config::save(&cfg);
+        *state.cfg.0.lock().unwrap() = cfg;
+        done.push("engine".into());
+    }
+
+    // 2. Telegram proxy, only when it is actually installed.
+    let cfg = state.cfg.0.lock().unwrap().clone();
+    let tg_state = tgproxy::status(&cfg);
+    let tg_outdated = match tgproxy::fetch_latest().await {
+        Ok(rel) => match &tg_state.version {
+            Some(cur) => tg_state.installed && update::is_newer_version(&rel.version, cur),
+            None => tg_state.installed,
+        },
+        Err(_) => false,
+    };
+    if tg_outdated {
+        let _ = app.emit(
+            "update-progress",
+            serde_json::json!({ "component": "tg", "stage": "start" }),
+        );
+        if let Err(e) = tgproxy::install(Some(&app)).await {
+            *state.busy.lock().unwrap() = None;
+            return Err(format!("Telegram-прокси: {e}"));
+        }
+        done.push("tg".into());
+    }
+
+    // 3. The app itself, last: the installer needs the window to be gone.
+    let app_release = update::check().await.ok().filter(|r| r.available);
+    if let Some(rel) = app_release {
+        let _ = app.emit(
+            "update-progress",
+            serde_json::json!({ "component": "app", "stage": "start" }),
+        );
+        let setup = rel.name.to_ascii_lowercase().ends_with("-setup.exe");
+        let path = match update::download(&rel.url, &rel.name).await {
+            Ok(path) => path,
+            Err(e) => {
+                *state.busy.lock().unwrap() = None;
+                return Err(e);
+            }
+        };
+        {
+            let mut cfg = state.cfg.0.lock().unwrap();
+            cfg.pending_update = Some(rel.version.clone());
+            config::save(&cfg);
+        }
+        if let Err(e) = update::run_update(&path, setup) {
+            *state.busy.lock().unwrap() = None;
+            return Err(e);
+        }
+        shutdown(&app).await;
+        app.exit(0);
+    }
+
+    *state.busy.lock().unwrap() = None;
+    Ok(done.join(","))
+}
+
+#[tauri::command]
+async fn engine_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot, String> {
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if busy.is_some() {
+            return Err("Другая операция уже выполняется".into());
+        }
+        *busy = Some("engine".into());
+    }
+    let result = async {
+        if let Some(client) = state.host.lock().await.clone() {
+            let _ = client
+                .call(serde_json::json!({ "cmd": "service", "op": "stop", "name": SERVICE_NAME }))
+                .await;
+            let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
+        }
+        engine::rollback(Some(&app)).await
+    }
+    .await;
+    *state.busy.lock().unwrap() = None;
+    result?;
+
+    let mut cfg = state.cfg.0.lock().unwrap().clone();
+    let still_there = cfg
+        .selected_strategy
+        .as_ref()
+        .is_some_and(|sel| strategies_for(&cfg).iter().any(|s| &s.name == sel));
+    if !still_there {
+        cfg.selected_strategy = None;
+    }
+    config::save(&cfg);
+    *state.cfg.0.lock().unwrap() = cfg;
+    refresh_tray(&app);
+    get_snapshot(state).await
+}
+
+#[tauri::command]
+async fn tg_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot, String> {
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if busy.is_some() {
+            return Err("Другая операция уже выполняется".into());
+        }
+        *busy = Some("tg".into());
+    }
+    let result = tgproxy::rollback(Some(&app)).await;
+    *state.busy.lock().unwrap() = None;
+    result?;
+    let snapshot = get_snapshot(state).await?;
+    refresh_tray(&app);
+    Ok(snapshot)
+}
+
+/// Periodic silent check. Notifies once per new release and tells the UI so
+/// the header chip lights up without the user pressing anything.
+async fn update_watch(app: &AppHandle) {
+    let (enabled, interval, last, locale, notified) = {
+        let state = app.state::<AppState>();
+        let cfg = state.cfg.0.lock().unwrap();
+        (
+            cfg.update_check_enabled,
+            cfg.update_check_interval.max(1) as u64,
+            cfg.last_update_check,
+            cfg.locale.clone(),
+            cfg.notified_updates.clone(),
+        )
+    };
+    if !enabled {
+        return;
+    }
+    let now = now_secs();
+    if let Some(last) = last {
+        if now < last.saturating_add(interval * 3600) {
+            return;
+        }
+    }
+
+    let app_new = update::check()
+        .await
+        .ok()
+        .filter(|r| r.available)
+        .map(|r| r.version);
+    let engine_new = engine::fetch_latest().await.ok().and_then(|r| {
+        let current = paths::installed_version().unwrap_or_default();
+        if autotune::engine_ready() && update::is_newer_version(&r.version, &current) {
+            Some(r.version)
+        } else {
+            None
+        }
+    });
+
+    let mut parts = Vec::new();
+    if let Some(v) = &app_new {
+        parts.push(format!("app:{v}"));
+    }
+    if let Some(v) = &engine_new {
+        parts.push(format!("engine:{v}"));
+    }
+    let key = parts.join("|");
+
+    {
+        let state = app.state::<AppState>();
+        let mut cfg = state.cfg.0.lock().unwrap();
+        cfg.last_update_check = Some(now);
+        cfg.notified_updates = key.clone();
+        config::save(&cfg);
+    }
+
+    if key.is_empty() || key == notified {
+        return;
+    }
+    let ru = locale != "en";
+    let mut names = Vec::new();
+    if let Some(v) = &app_new {
+        names.push(format!("Zapret Nova {v}"));
+    }
+    if let Some(v) = &engine_new {
+        names.push(format!("{} {v}", if ru { "движок" } else { "engine" }));
+    }
+    let body = if ru {
+        format!("Доступно обновление: {}", names.join(", "))
+    } else {
+        format!("Update available: {}", names.join(", "))
+    };
+    notify(app, "Zapret Nova", &body);
+    let _ = app.emit(
+        "updates-found",
+        serde_json::json!({ "app": app_new, "engine": engine_new }),
+    );
+}
+
+
 #[tauri::command]
 fn notify_test(app: AppHandle) {
     let _ = app
@@ -1847,6 +2188,17 @@ pub fn run() {
                 }
             });
 
+            // Periodic update check: app + engine, silent unless something new
+            // is out. Runs in Rust so a hidden window does not stop it.
+            let upd_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(45)).await;
+                loop {
+                    update_watch(&upd_handle).await;
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                }
+            });
+
             // Telegram proxy, if the user wants it running with the app.
             if cfg.tg_enabled {
                 let tg_handle = handle.clone();
@@ -1969,6 +2321,10 @@ pub fn run() {
             discord_clean,
             app_update_check,
             app_update_install,
+            updates_scan,
+            update_all,
+            engine_rollback,
+            tg_rollback,
             notify_test,
             current_network
         ])

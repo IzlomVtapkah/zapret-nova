@@ -33,6 +33,8 @@ const paths: Record<string, string> = {
   activity: "M3 12h4l3 8 4-16 3 8h4",
   minimize: "M5 12h14",
   maximize: "M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3",
+  history: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3.5 2",
+  "arrow-left": "M19 12H5m0 0 6-6m-6 6 6 6",
 };
 
 export function Icon({ name, size = 18, className }: Props) {
