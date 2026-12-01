@@ -733,6 +733,26 @@ export function SettingsView({
         </div>
         <div className="setting-row">
           <div className="setting-text">
+            <b>{t.settings.engineChoice}</b>
+            <p>{t.settings.engineChoiceHint}</p>
+          </div>
+          <div className="segmented">
+            <button
+              className={snap.config.engine !== "zapret2" ? "on" : ""}
+              onClick={() => onPatch({ engine: "zapret" })}
+            >
+              {t.settings.engineClassic}
+            </button>
+            <button
+              className={snap.config.engine === "zapret2" ? "on" : ""}
+              onClick={() => onPatch({ engine: "zapret2" })}
+            >
+              {t.settings.engineNext}
+            </button>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
             <b>{t.settings.engineVersion}</b>
             <p className="mono" style={{ fontFamily: "var(--mono)" }}>
               {snap.engine.version ?? "—"}
@@ -755,7 +775,12 @@ export function SettingsView({
             </p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn sm" onClick={() => api.openFolder("engine")}>
+            <button
+              className="btn sm"
+              onClick={() =>
+                api.openFolder(snap.config.engine === "zapret2" ? "engine2" : "engine")
+              }
+            >
               <Icon name="folder" size={14} />
               {t.common.open}
             </button>

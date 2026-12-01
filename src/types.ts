@@ -27,6 +27,7 @@ export interface Network {
 export interface Config {
   locale: Locale;
   theme: Theme;
+  engine: "zapret" | "zapret2";
   selectedStrategy: string | null;
   mode: "host" | "service";
   gameFilter: boolean;

@@ -63,6 +63,31 @@ pub fn engine_lists() -> PathBuf {
     engine_dir().join("lists")
 }
 
+/// Second-generation engine (`winws2.exe` + Lua scripts). Kept apart from the
+/// classic tree so both can be installed at the same time.
+pub fn engine2_dir() -> PathBuf {
+    data_root().join("engine2")
+}
+
+pub fn engine2_bin() -> PathBuf {
+    engine2_dir().join("bin")
+}
+
+pub fn engine2_lua() -> PathBuf {
+    engine2_dir().join("lua")
+}
+
+pub fn engine2_version_file() -> PathBuf {
+    engine2_dir().join(".version")
+}
+
+pub fn installed_engine2_version() -> Option<String> {
+    std::fs::read_to_string(engine2_version_file())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn config_path() -> PathBuf {
     data_root().join("config.json")
 }

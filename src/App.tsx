@@ -280,8 +280,16 @@ export default function App() {
 
   const patch = async (delta: Partial<Config>) => {
     try {
+      const engineChanged =
+        delta.engine !== undefined && !!snap && delta.engine !== snap.config.engine;
       const cfg = await api.setConfig(delta);
       setSnap((s) => (s ? { ...s, config: cfg } : s));
+      if (engineChanged) {
+        // Strategies, the engine card and any known update belong to the old
+        // engine, so reload the whole snapshot instead of patching one field.
+        setLatest(null);
+        await refresh();
+      }
     } catch (e) {
       toast("err", String(e));
     }

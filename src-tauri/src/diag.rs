@@ -56,6 +56,9 @@ async fn reg_value(key: &str, name: &str) -> Option<String> {
 fn path_issues() -> Vec<String> {
     let mut found = Vec::new();
     let mut targets = vec![paths::engine_dir()];
+    if paths::engine2_dir().exists() {
+        targets.push(paths::engine2_dir());
+    }
     if let Ok(exe) = std::env::current_exe() {
         targets.push(exe);
     }
@@ -171,20 +174,37 @@ pub async fn detect_conflicts() -> Vec<String> {
     conflicts
 }
 
-pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
+pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
     let mut checks: Vec<Check> = Vec::new();
+    let selected2 = engine == "zapret2";
 
     // 1. Engine presence / version
-    let installed = autotune::engine_ready();
-    let version = paths::installed_version();
-    let latest = match tokio::time::timeout(
-        std::time::Duration::from_secs(8),
-        crate::engine::fetch_latest(),
-    )
-    .await
-    {
-        Ok(Ok(r)) => Some(r.version),
-        _ => None,
+    let installed = autotune::engine_ready_for(engine);
+    let version = if selected2 {
+        paths::installed_engine2_version()
+    } else {
+        paths::installed_version()
+    };
+    let latest = if selected2 {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            crate::zapret2::fetch_latest(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => Some(r.version),
+            _ => None,
+        }
+    } else {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            crate::engine::fetch_latest(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => Some(r.version),
+            _ => None,
+        }
     };
     let outdated = match (&version, &latest) {
         (Some(v), Some(l)) => v != l,
@@ -205,7 +225,8 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
             "version": version,
             "latest": latest,
             "outdated": outdated,
-            "path": paths::engine_dir().to_string_lossy(),
+            "engine": if selected2 { "zapret2" } else { "zapret" },
+            "path": if selected2 { paths::engine2_dir() } else { paths::engine_dir() }.to_string_lossy(),
         }),
     ));
 
@@ -217,7 +238,17 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
     ));
 
     // 3. Current process state
-    let pid = tasklist_pid("winws.exe").await;
+    let pid = if selected2 {
+        match tasklist_pid("winws2.exe").await {
+            Some(p) => Some(p),
+            None => tasklist_pid("winws.exe").await,
+        }
+    } else {
+        match tasklist_pid("winws.exe").await {
+            Some(p) => Some(p),
+            None => tasklist_pid("winws2.exe").await,
+        }
+    };
     let (service_installed, service_state) = service_info(SERVICE_NAME).await;
     let mode = if service_state.as_deref() == Some("RUNNING") {
         "service"
@@ -243,7 +274,12 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
     let (windivert_installed, windivert_state) = service_info("windivert").await;
     let stuck = windivert_installed && windivert_state.as_deref() == Some("RUNNING") && pid.is_none();
     // WinDivert loads the driver from the engine folder, not System32.
-    let driver = paths::engine_bin().join("WinDivert64.sys");
+    let driver = if selected2 {
+        paths::engine2_bin()
+    } else {
+        paths::engine_bin()
+    }
+    .join("WinDivert64.sys");
     let driver_present = driver.is_file();
     checks.push(check(
         "windivert",
@@ -409,17 +445,29 @@ pub async fn run_all(custom_sites: &[String]) -> Vec<Check> {
         serde_json::json!({ "entries": suspicious }),
     ));
 
-    // 9. Lists
+    // 9. Lists (classic) or Lua scripts (zapret2)
     let mut missing: Vec<String> = Vec::new();
-    for name in [
-        "list-general.txt",
-        "list-exclude.txt",
-        "ipset-all.txt",
-    ] {
-        let p = paths::engine_lists().join(name);
-        match std::fs::metadata(&p) {
-            Ok(m) if m.len() > 0 => {}
-            _ => missing.push(name.to_string()),
+    if selected2 {
+        for name in [
+            "zapret-lib.lua",
+            "zapret-antidpi.lua",
+            "zapret-auto.lua",
+        ] {
+            if !paths::engine2_lua().join(name).is_file() {
+                missing.push(name.to_string());
+            }
+        }
+    } else {
+        for name in [
+            "list-general.txt",
+            "list-exclude.txt",
+            "ipset-all.txt",
+        ] {
+            let p = paths::engine_lists().join(name);
+            match std::fs::metadata(&p) {
+                Ok(m) if m.len() > 0 => {}
+                _ => missing.push(name.to_string()),
+            }
         }
     }
     checks.push(check(

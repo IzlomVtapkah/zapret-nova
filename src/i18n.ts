@@ -280,6 +280,11 @@ const ru = {
     tcp: "TCP-порты",
     udp: "UDP-порты",
     engineSection: "Движок",
+    engineChoice: "Реализация движка",
+    engineChoiceHint:
+      "Классический winws (Flowseal) или новый zapret2 (winws2). При смене обход останавливается, стратегии показываются для выбранного движка.",
+    engineClassic: "Классический",
+    engineNext: "zapret2",
     engineVersion: "Версия",
     enginePath: "Папка",
     engineUpdate: "Проверить обновления",
@@ -788,6 +793,11 @@ const en: Dict = {
     tcp: "TCP ports",
     udp: "UDP ports",
     engineSection: "Engine",
+    engineChoice: "Engine implementation",
+    engineChoiceHint:
+      "Classic winws (Flowseal) or the new zapret2 (winws2). Switching stops the bypass and shows the strategies of the selected engine.",
+    engineClassic: "Classic",
+    engineNext: "zapret2",
     engineVersion: "Version",
     enginePath: "Folder",
     engineUpdate: "Check for updates",

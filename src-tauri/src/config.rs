@@ -50,6 +50,8 @@ pub struct Config {
     pub locale: String,
     /// "dark", "light" or "system".
     pub theme: String,
+    /// Active DPI engine: "zapret" (classic winws) or "zapret2" (winws2).
+    pub engine: String,
     pub selected_strategy: Option<String>,
     /// Preferred way to run the bypass: "host" (on demand) or "service" (boot).
     pub mode: String,
@@ -118,6 +120,7 @@ impl Default for Config {
         Self {
             locale: "ru".into(),
             theme: "dark".into(),
+            engine: "zapret".into(),
             selected_strategy: None,
             mode: "host".into(),
             game_filter: false,
@@ -177,6 +180,9 @@ impl Config {
         }
         if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
             self.theme = "dark".into();
+        }
+        if !matches!(self.engine.as_str(), "zapret" | "zapret2") {
+            self.engine = "zapret".into();
         }
         self.custom_sites.retain(|s| !s.trim().is_empty());
         self.network_profiles.retain(|p| !p.id.is_empty());
@@ -314,6 +320,12 @@ mod tests {
         cfg.locale = "en".into();
         cfg.normalize();
         assert_eq!(cfg.locale, "en");
+        cfg.engine = "unknown".into();
+        cfg.normalize();
+        assert_eq!(cfg.engine, "zapret");
+        cfg.engine = "zapret2".into();
+        cfg.normalize();
+        assert_eq!(cfg.engine, "zapret2");
     }
 
     #[test]

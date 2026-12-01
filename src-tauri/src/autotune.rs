@@ -420,7 +420,10 @@ pub fn load_last_report() -> Option<TuneReport> {
         .and_then(|t| serde_json::from_str(&t).ok())
 }
 
-pub fn winws_paths() -> Option<(String, String)> {
+pub fn winws_paths(engine: &str) -> Option<(String, String)> {
+    if engine == "zapret2" {
+        return crate::zapret2::run_paths();
+    }
     let exe = paths::engine_bin().join("winws.exe");
     if !exe.is_file() {
         return None;
@@ -431,6 +434,16 @@ pub fn winws_paths() -> Option<(String, String)> {
     ))
 }
 
+/// Classic engine: `bin/winws.exe` is present.
 pub fn engine_ready() -> bool {
     Path::new(&paths::engine_bin().join("winws.exe")).is_file()
+}
+
+/// Whether the selected engine is installed and complete.
+pub fn engine_ready_for(engine: &str) -> bool {
+    if engine == "zapret2" {
+        crate::zapret2::ready()
+    } else {
+        engine_ready()
+    }
 }

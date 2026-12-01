@@ -11,6 +11,7 @@ pub mod schedule;
 pub mod strategy;
 pub mod tgproxy;
 pub mod update;
+pub mod zapret2;
 
 use serde::Serialize;
 use std::os::windows::process::CommandExt;
@@ -102,11 +103,24 @@ fn now_secs() -> u64 {
 }
 
 fn strategies_for(cfg: &Config) -> Vec<Strategy> {
+    let tcp = cfg.game_tcp_effective();
+    let udp = cfg.game_udp_effective();
+    if cfg.engine == "zapret2" {
+        if !zapret2::ready() {
+            return Vec::new();
+        }
+        // Built-in profiles take the raw game lists; the shared `.bat`
+        // substitution trick ("12" for disabled) is not needed here.
+        let (game_tcp, game_udp) = if cfg.game_filter {
+            (cfg.game_tcp.clone(), cfg.game_udp.clone())
+        } else {
+            (String::new(), String::new())
+        };
+        return zapret2::strategies(&game_tcp, &game_udp);
+    }
     if !autotune::engine_ready() {
         return Vec::new();
     }
-    let tcp = cfg.game_tcp_effective();
-    let udp = cfg.game_udp_effective();
     let engine = paths::engine_dir();
     let mut list = strategy::scan(&engine, &tcp, &udp);
     list.extend(strategy::scan_custom(&engine, &tcp, &udp));
@@ -116,17 +130,53 @@ fn strategies_for(cfg: &Config) -> Vec<Strategy> {
     list
 }
 
+fn engine_ready_for(engine: &str) -> bool {
+    autotune::engine_ready_for(engine)
+}
+
+fn driver_ready_for(engine: &str) -> bool {
+    if engine == "zapret2" {
+        zapret2::driver_ready()
+    } else {
+        engine::driver_ready()
+    }
+}
+
+/// Downloads the engine selected in the config.
+async fn install_engine(
+    app: &AppHandle,
+    engine: &str,
+    version: Option<String>,
+) -> Result<engine::Release, String> {
+    if engine == "zapret2" {
+        zapret2::install(Some(app), version).await
+    } else {
+        engine::install(Some(app), version).await
+    }
+}
+
+/// PID of winws.exe or winws2.exe, preferring the selected engine.
+async fn running_pid(engine: &str) -> Option<u32> {
+    let primary = if engine == "zapret2" { "winws2.exe" } else { "winws.exe" };
+    let secondary = if engine == "zapret2" { "winws.exe" } else { "winws2.exe" };
+    if let Some(pid) = diag::tasklist_pid(primary).await {
+        return Some(pid);
+    }
+    diag::tasklist_pid(secondary).await
+}
+
 async fn runtime_now(state: &State<'_, AppState>) -> Runtime {
     let (service_installed, service_state) = diag::service_info(SERVICE_NAME).await;
     let service_running = service_state.as_deref() == Some("RUNNING");
     let client = state.host.try_lock().ok().and_then(|g| g.as_ref().cloned());
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
 
     let mut pid: Option<u32> = None;
     let mut mode = "off";
 
     if service_running {
         mode = "service";
-        pid = diag::tasklist_pid("winws.exe").await;
+        pid = running_pid(&engine).await;
     } else if let Some(client) = client {
         // Ask the helper: it knows exactly which process it spawned, so a
         // foreign winws.exe cannot be mistaken for ours.
@@ -140,7 +190,7 @@ async fn runtime_now(state: &State<'_, AppState>) -> Runtime {
 
     if pid.is_none() && mode == "off" {
         // Orphan (left over after a crash) or another launcher.
-        if let Some(found) = diag::tasklist_pid("winws.exe").await {
+        if let Some(found) = running_pid(&engine).await {
             mode = "host";
             pid = Some(found);
         }
@@ -168,13 +218,24 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let conflicts = state.conflicts.lock().unwrap().clone();
     let tg = tgproxy::status(&cfg);
     let note = state.update_note.lock().unwrap().take();
+    let engine_info = EngineInfo {
+        installed: engine_ready_for(&cfg.engine),
+        version: if cfg.engine == "zapret2" {
+            paths::installed_engine2_version()
+        } else {
+            paths::installed_version()
+        },
+        path: if cfg.engine == "zapret2" {
+            paths::engine2_dir()
+        } else {
+            paths::engine_dir()
+        }
+        .to_string_lossy()
+        .to_string(),
+    };
     Ok(Snapshot {
         config: cfg,
-        engine: EngineInfo {
-            installed: autotune::engine_ready(),
-            version: paths::installed_version(),
-            path: paths::engine_dir().to_string_lossy().to_string(),
-        },
+        engine: engine_info,
         strategies,
         runtime,
         busy,
@@ -196,8 +257,13 @@ async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
 }
 
 #[tauri::command]
-async fn engine_check() -> Result<engine::Release, String> {
-    engine::fetch_latest().await
+async fn engine_check(state: State<'_, AppState>) -> Result<engine::Release, String> {
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
+    if engine == "zapret2" {
+        zapret2::fetch_latest().await
+    } else {
+        engine::fetch_latest().await
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -237,6 +303,7 @@ async fn engine_install(
         *busy = Some("engine".into());
     }
     let resume = running_state(&app).await;
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
     let result = async {
         // WinDivert holds the binaries, so stop the bypass before swapping files.
         if let Some(client) = state.host.lock().await.clone() {
@@ -245,7 +312,7 @@ async fn engine_install(
                 .await;
             let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
         }
-        engine::install(Some(&app), version).await
+        install_engine(&app, &engine, version).await
     }
     .await;
     *state.busy.lock().unwrap() = None;
@@ -309,6 +376,12 @@ async fn set_config(
     let mut cfg: Config = serde_json::from_value(current).map_err(|e| e.to_string())?;
     cfg.normalize();
     let prev = state.cfg.0.lock().unwrap().clone();
+    let engine_changed = cfg.engine != prev.engine;
+    if engine_changed {
+        // Strategies belong to one engine; never carry a stale pick across.
+        cfg.selected_strategy = None;
+        cfg.resume_bypass = None;
+    }
     if cfg.update_check_enabled != prev.update_check_enabled
         || cfg.update_check_interval != prev.update_check_interval
     {
@@ -337,6 +410,9 @@ async fn set_config(
         && tgproxy::status(&cfg).running
     {
         let _ = tgproxy::restart(&cfg).await;
+    }
+    if engine_changed {
+        let _ = stop_impl(&app).await;
     }
     Ok(cfg)
 }
@@ -372,12 +448,13 @@ fn bump_stats(app: &AppHandle, f: impl FnOnce(&mut config::Stats)) {
 
 async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime, String> {
     let state = app.state::<AppState>();
+    let cfg = { state.cfg.0.lock().unwrap().clone() };
     // A missing WinDivert driver (removed by a cleaner or antivirus, or left
-    // behind by a half-finished engine update) makes winws die with "cannot
-    // find the file specified". Re-fetch the engine instead of failing with a
+    // behind by a half-finished engine update) makes the engine die with
+    // "cannot find the file specified". Re-fetch it instead of failing with a
     // cryptic log line.
-    if !autotune::engine_ready() || !engine::driver_ready() {
-        let detail = if autotune::engine_ready() {
+    if !engine_ready_for(&cfg.engine) || !driver_ready_for(&cfg.engine) {
+        let detail = if engine_ready_for(&cfg.engine) {
             "Восстановление драйвера WinDivert"
         } else {
             "Установка движка"
@@ -386,12 +463,12 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
             "engine-progress",
             serde_json::json!({ "stage": "repair", "detail": detail }),
         );
-        engine::install(Some(app), None)
+        install_engine(app, &cfg.engine, None)
             .await
             .map_err(|e| format!("Не удалось восстановить движок: {e}"))?;
     }
-    let (exe, cwd) = autotune::winws_paths().ok_or("Движок не установлен — скачайте его")?;
-    let cfg = { state.cfg.0.lock().unwrap().clone() };
+    let (exe, cwd) = autotune::winws_paths(&cfg.engine)
+        .ok_or("Движок не установлен — скачайте его")?;
     let strategies = strategies_for(&cfg);
     let chosen = strategies
         .iter()
@@ -447,7 +524,7 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
     let rt = runtime_now(&state).await;
     let _ = app.emit("runtime-changed", ());
     if !rt.running {
-        let msg = "winws.exe остановился сразу после запуска — причина в разделе «Журнал»";
+        let msg = "Движок остановился сразу после запуска — причина в разделе «Журнал»";
         notify(app, "Zapret Nova", "Не удалось запустить обход");
         return Err(msg.into());
     }
@@ -511,7 +588,7 @@ async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
         let _ = app.emit("runtime-changed", ());
         refresh_tray(app);
         return Err(format!(
-            "winws.exe всё ещё работает (PID {}) — нажмите «Остановить и удалить winws.exe» в настройках",
+            "Движок всё ещё работает (PID {}) — нажмите «Остановить и удалить движок» в настройках",
             rt.pid.unwrap_or(0)
         ));
     }
@@ -698,13 +775,15 @@ async fn force_cleanup(app: AppHandle, state: State<'_, AppState>) -> Result<Run
         .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
         .await;
     // Extra safety net for stray processes started outside our helper.
-    let _ = std::process::Command::new("taskkill")
-        .args(["/IM", "winws.exe", "/F"])
-        .creation_flags(0x0800_0000)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    for image in ["winws.exe", "winws2.exe"] {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", image, "/F"])
+            .creation_flags(0x0800_0000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
     accumulate_uptime(&app);
     *state.started_at.lock().unwrap() = None;
     *state.active_strategy.lock().unwrap() = None;
@@ -717,8 +796,11 @@ async fn force_cleanup(app: AppHandle, state: State<'_, AppState>) -> Result<Run
 
 #[tauri::command]
 async fn run_diagnostics(state: State<'_, AppState>) -> Result<Vec<diag::Check>, String> {
-    let custom = state.cfg.0.lock().unwrap().custom_sites.clone();
-    Ok(diag::run_all(&custom).await)
+    let (custom, engine) = {
+        let cfg = state.cfg.0.lock().unwrap();
+        (cfg.custom_sites.clone(), cfg.engine.clone())
+    };
+    Ok(diag::run_all(&custom, &engine).await)
 }
 
 #[tauri::command]
@@ -744,7 +826,7 @@ async fn tune_now(app: &AppHandle, ids: Vec<String>) -> Result<TuneReport, Strin
 
     let cfg = { state.cfg.0.lock().unwrap().clone() };
     let strategies = strategies_for(&cfg);
-    let (exe, cwd) = autotune::winws_paths().ok_or("Движок не установлен")?;
+    let (exe, cwd) = autotune::winws_paths(&cfg.engine).ok_or("Движок не установлен")?;
 
     let result = autotune::run(
         app.clone(),
@@ -1210,6 +1292,17 @@ fn export_strategy(state: State<'_, AppState>, id: String) -> Result<String, Str
         .into_iter()
         .find(|s| s.id == id)
         .ok_or("Стратегия не найдена")?;
+    if found.file.is_empty() {
+        // Built-in engine profiles have no source file: export the command line.
+        let base = found
+            .name
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect::<String>();
+        let dest = paths::exports_dir().join(format!("{base}.txt"));
+        std::fs::write(&dest, &found.args).map_err(|e| format!("Не удалось сохранить: {e}"))?;
+        return Ok(dest.to_string_lossy().to_string());
+    }
     let src = std::path::Path::new(&found.file);
     let name = src.file_name().ok_or("У стратегии нет файла")?;
     let dest = paths::exports_dir().join(name);
@@ -1283,7 +1376,7 @@ async fn test_strategy(
         .or_else(|| cfg.selected_strategy.clone());
     let was_running = runtime_now(&state).await.running;
     let strategies = strategies_for(&cfg);
-    let result = match autotune::winws_paths() {
+    let result = match autotune::winws_paths(&cfg.engine) {
         Some((exe, cwd)) => {
             autotune::run(
                 app.clone(),
@@ -1463,6 +1556,7 @@ fn open_url_shell(url: &str) -> Result<(), String> {
 fn open_folder(kind: String) -> Result<(), String> {
     let path = match kind.as_str() {
         "engine" => paths::engine_dir(),
+        "engine2" => paths::engine2_dir(),
         "lists" => paths::engine_lists(),
         "logs" => paths::logs_dir(),
         "strategies" => paths::strategies_dir(),
@@ -1583,7 +1677,7 @@ async fn export_diagnostics(state: State<'_, AppState>) -> Result<String, String
 
     let custom = state.cfg.0.lock().unwrap().custom_sites.clone();
     let cfg = state.cfg.0.lock().unwrap().clone();
-    let checks = diag::run_all(&custom).await;
+    let checks = diag::run_all(&custom, &cfg.engine).await;
     let logs = state.logs.lock().unwrap().clone();
 
     let mut out = String::new();
@@ -1744,19 +1838,32 @@ struct UpdateScan {
 #[tauri::command]
 async fn updates_scan(state: State<'_, AppState>) -> Result<UpdateScan, String> {
     let cfg = state.cfg.0.lock().unwrap().clone();
-    let (app, previous, engine, tg) = tokio::join!(
+    let (app, previous, tg) = tokio::join!(
         update::check(),
         update::previous(),
-        engine::fetch_latest(),
         tgproxy::fetch_latest()
     );
+    let engine = if cfg.engine == "zapret2" {
+        zapret2::fetch_latest().await
+    } else {
+        engine::fetch_latest().await
+    };
 
-    let engine_current = paths::installed_version();
+    let engine_current = if cfg.engine == "zapret2" {
+        paths::installed_engine2_version()
+    } else {
+        paths::installed_version()
+    };
     let engine_available = match (&engine, &engine_current) {
         (Ok(rel), Some(cur)) => {
-            autotune::engine_ready() && update::is_newer_version(&rel.version, cur)
+            engine_ready_for(&cfg.engine) && update::is_newer_version(&rel.version, cur)
         }
         _ => false,
+    };
+    let engine_prev = if cfg.engine == "zapret2" {
+        None
+    } else {
+        engine::previous_version()
     };
     let tg_state = tgproxy::status(&cfg);
     let tg_available = match (&tg, &tg_state.version) {
@@ -1771,7 +1878,7 @@ async fn updates_scan(state: State<'_, AppState>) -> Result<UpdateScan, String> 
         engine_latest: engine.as_ref().ok().cloned(),
         engine_current,
         engine_available,
-        engine_prev: engine::previous_version(),
+        engine_prev,
         engine_error: engine.err(),
         tg_latest: tg.as_ref().ok().cloned(),
         tg_current: tg_state.version,
@@ -1794,14 +1901,26 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
         *busy = Some("updates".into());
     }
     let mut done: Vec<String> = Vec::new();
+    let engine_name = state.cfg.0.lock().unwrap().engine.clone();
 
     // 1. Engine, if a newer build exists.
-    let engine_outdated = match engine::fetch_latest().await {
-        Ok(rel) => {
-            let current = paths::installed_version().unwrap_or_default();
-            autotune::engine_ready() && update::is_newer_version(&rel.version, &current)
+    let engine_outdated = {
+        let latest = if engine_name == "zapret2" {
+            zapret2::fetch_latest().await
+        } else {
+            engine::fetch_latest().await
+        };
+        match latest {
+            Ok(rel) => {
+                let current = if engine_name == "zapret2" {
+                    paths::installed_engine2_version().unwrap_or_default()
+                } else {
+                    paths::installed_version().unwrap_or_default()
+                };
+                engine_ready_for(&engine_name) && update::is_newer_version(&rel.version, &current)
+            }
+            Err(_) => false,
         }
-        Err(_) => false,
     };
     if engine_outdated {
         let _ = app.emit(
@@ -1815,7 +1934,7 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
                 .await;
             let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
         }
-        if let Err(e) = engine::install(Some(&app), None).await {
+        if let Err(e) = install_engine(&app, &engine_name, None).await {
             *state.busy.lock().unwrap() = None;
             return Err(format!("Движок: {e}"));
         }
@@ -1823,7 +1942,7 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
         let still_there = cfg
             .selected_strategy
             .as_ref()
-            .is_some_and(|sel| strategies_for(&cfg).iter().any(|s| &s.name == sel));
+            .is_some_and(|sel| strategies_for(&cfg).iter().any(|s| &s.id == sel));
         if !still_there {
             cfg.selected_strategy = None;
         }
@@ -1892,6 +2011,9 @@ async fn update_all(app: AppHandle, state: State<'_, AppState>) -> Result<String
 
 #[tauri::command]
 async fn engine_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot, String> {
+    if state.cfg.0.lock().unwrap().engine == "zapret2" {
+        return Err("Откат доступен только для классического движка".into());
+    }
     {
         let mut busy = state.busy.lock().unwrap();
         if busy.is_some() {
@@ -1950,7 +2072,7 @@ async fn tg_rollback(app: AppHandle, state: State<'_, AppState>) -> Result<Snaps
 /// Periodic silent check. Notifies once per new release and tells the UI so
 /// the header chip lights up without the user pressing anything.
 async fn update_watch(app: &AppHandle) {
-    let (enabled, interval, last, locale, notified) = {
+    let (enabled, interval, last, locale, notified, engine) = {
         let state = app.state::<AppState>();
         let cfg = state.cfg.0.lock().unwrap();
         (
@@ -1959,6 +2081,7 @@ async fn update_watch(app: &AppHandle) {
             cfg.last_update_check,
             cfg.locale.clone(),
             cfg.notified_updates.clone(),
+            cfg.engine.clone(),
         )
     };
     if !enabled {
@@ -1976,9 +2099,18 @@ async fn update_watch(app: &AppHandle) {
         .ok()
         .filter(|r| r.available)
         .map(|r| r.version);
-    let engine_new = engine::fetch_latest().await.ok().and_then(|r| {
-        let current = paths::installed_version().unwrap_or_default();
-        if autotune::engine_ready() && update::is_newer_version(&r.version, &current) {
+    let latest_engine = if engine == "zapret2" {
+        zapret2::fetch_latest().await
+    } else {
+        engine::fetch_latest().await
+    };
+    let engine_new = latest_engine.ok().and_then(|r| {
+        let current = if engine == "zapret2" {
+            paths::installed_engine2_version().unwrap_or_default()
+        } else {
+            paths::installed_version().unwrap_or_default()
+        };
+        if engine_ready_for(&engine) && update::is_newer_version(&r.version, &current) {
             Some(r.version)
         } else {
             None
@@ -2180,6 +2312,7 @@ pub fn selftest() {
 pub fn run() {
     let mut cfg = config::load();
     engine::cleanup_stale();
+    zapret2::cleanup_stale();
     engine::ensure_user_lists();
 
     // The previous session closed to install an update: either the version
@@ -2505,9 +2638,9 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(2600)).await;
                 let state = resume_handle.state::<AppState>();
-                let (resume, mode) = {
+                let (resume, mode, engine) = {
                     let mut cfg = state.cfg.0.lock().unwrap();
-                    (cfg.resume_bypass.take(), cfg.mode.clone())
+                    (cfg.resume_bypass.take(), cfg.mode.clone(), cfg.engine.clone())
                 };
                 let Some(id) = resume else {
                     return;
@@ -2520,7 +2653,7 @@ pub fn run() {
                 if state.busy.lock().unwrap().is_some() {
                     return;
                 }
-                if !autotune::engine_ready() {
+                if !engine_ready_for(&engine) {
                     return;
                 }
                 if runtime_now(&state).await.running {

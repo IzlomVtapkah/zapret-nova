@@ -22,6 +22,9 @@
 - **Стратегии** — готовый список, поиск, применение в клик. Можно добавить свои `.bat` и
   проверить их на реальных сайтах. Безопасный выбор: стратегия проверяется на доступность
   сайтов и сама откатывается на прежнюю, если интернет пропал.
+- **Два движка на выбор** — классический `winws` (сборки Flowseal) и новый
+  **[zapret2](https://github.com/bol-van/zapret2)** (`winws2`). Переключаются в настройках,
+  стратегии и автоподбор подстраиваются под выбранный движок.
 - **Автоподбор** — сам проверяет стратегии, замеряет скорость и задержку и выбирает лучшую
   для твоего провайдера. Можно ориентироваться только на свои сайты.
 - **Самовосстановление** — если сайты перестали открываться, приложение само перезапустит
@@ -44,16 +47,16 @@
 
 ## Установка
 
-1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.3.1_x64-setup.exe`**.
+1. Открой [**Releases**](../../releases/latest) и скачай **`Zapret.Nova_0.4.0_x64-setup.exe`**.
 2. Запусти. Если Windows SmartScreen предупредит — **«Подробнее» → «Выполнить в любом случае»**.
 
-Можно и без установки: скачай **`Zapret.Nova_0.3.1_x64_portable.exe`** и запускай откуда угодно.
+Можно и без установки: скачай **`Zapret.Nova_0.4.0_x64_portable.exe`** и запускай откуда угодно.
 
 Установить через **Winget** (манифесты лежат в `packaging/winget`, в официальный репозиторий
 попадут после проверки PR):
 
 ```powershell
-winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.3.1
+winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0.4.0
 ```
 
 **Нужно:** Windows 10/11 x64 и права администратора для включения обхода.
@@ -66,6 +69,7 @@ winget install --manifest packaging\winget\manifests\i\IzlomVtapkah\ZapretNova\0
 Вся заслуга за обход блокировок — у авторов движка:
 
 - **zapret** — [bol-van/zapret](https://github.com/bol-van/zapret)
+- **zapret2** — [bol-van/zapret2](https://github.com/bol-van/zapret2)
 - **Сборки и стратегии для Windows** — [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)
 - **Telegram-прокси** — [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) (MIT)
 

@@ -409,23 +409,27 @@ async fn stop_child(shared: &Shared) -> bool {
     }
 }
 
-/// Kills every winws.exe, including processes this helper never spawned: a
-/// leftover from a previous app run, a service started by an earlier version,
-/// or a process launched by another tool. Only an elevated helper can do this,
-/// which is why it must not rely on the child handle alone.
+/// Kills every winws / winws2 process, including processes this helper never
+/// spawned: a leftover from a previous app run, a service started by an earlier
+/// version, or a process launched by another tool. Only an elevated helper can
+/// do this, which is why it must not rely on the child handle alone.
 async fn kill_leftovers() -> bool {
-    match Command::new("taskkill")
-        .args(["/IM", "winws.exe", "/F"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await
-    {
-        // taskkill exits with 128 when there was nothing to kill.
-        Ok(out) => out.status.success(),
-        Err(_) => false,
+    let mut killed = false;
+    for image in ["winws.exe", "winws2.exe"] {
+        match Command::new("taskkill")
+            .args(["/IM", image, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .await
+        {
+            // taskkill exits with 128 when there was nothing to kill.
+            Ok(out) => killed |= out.status.success(),
+            Err(_) => {}
+        }
     }
+    killed
 }
 
 async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
@@ -445,16 +449,18 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
             let args = req.get("args").and_then(|v| v.as_str()).unwrap_or_default();
             let cwd = req.get("cwd").and_then(|v| v.as_str()).unwrap_or_default();
             if exe.is_empty() {
-                return json!({ "ok": false, "error": "не указан путь к winws.exe" });
+                return json!({ "ok": false, "error": "не указан путь к движку" });
             }
             clear_stale_windivert().await;
             stop_child(shared).await;
             // Kill leftovers from earlier sessions / other launchers.
-            let _ = Command::new("taskkill")
-                .args(["/IM", "winws.exe", "/F"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .await;
+            for image in ["winws.exe", "winws2.exe"] {
+                let _ = Command::new("taskkill")
+                    .args(["/IM", image, "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .await;
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
 
             let mut command = Command::new(exe);
@@ -470,7 +476,7 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
             let mut child = match command.spawn() {
                 Ok(c) => c,
                 Err(e) => {
-                    return json!({ "ok": false, "error": format!("winws.exe не запустился: {e}") })
+                    return json!({ "ok": false, "error": format!("движок не запустился: {e}") })
                 }
             };
             let pid = child.id().unwrap_or(0);
@@ -606,11 +612,13 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
                         .output()
                         .await;
                     tokio::time::sleep(Duration::from_millis(600)).await;
-                    let _ = Command::new("taskkill")
-                        .args(["/IM", "winws.exe", "/F"])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .output()
-                        .await;
+                    for image in ["winws.exe", "winws2.exe"] {
+                        let _ = Command::new("taskkill")
+                            .args(["/IM", image, "/F"])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output()
+                            .await;
+                    }
                     match Command::new("sc.exe")
                         .args(["delete", &name])
                         .creation_flags(CREATE_NO_WINDOW)

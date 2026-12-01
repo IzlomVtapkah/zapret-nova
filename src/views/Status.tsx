@@ -330,6 +330,11 @@ export function StatusView({
             </span>
           </div>
           <div className="engine-version">{engine.version ?? "—"}</div>
+          <div className="field-hint">
+            {snap.config.engine === "zapret2"
+              ? t.settings.engineNext
+              : t.settings.engineClassic}
+          </div>
           {latest && (
             <div style={{ marginTop: 6 }}>
               <Pill kind={outdated ? "warn" : "ok"}>
