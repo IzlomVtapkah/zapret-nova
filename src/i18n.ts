@@ -252,7 +252,9 @@ const ru = {
     title: "Настройки",
     appearance: "Внешний вид",
     language: "Язык",
+    languageHint: "Язык интерфейса. На работу обхода не влияет.",
     theme: "Тема",
+    themeHint: "Тёмная, светлая или как в системе. Применяется сразу.",
     dark: "Тёмная",
     light: "Светлая",
     system: "Системная",
@@ -263,13 +265,18 @@ const ru = {
     startModeHint:
       "«По требованию» — обход работает, пока запущено приложение. «Служба» — стартует вместе с Windows и работает без открытого окна.",
     closeToTray: "Сворачивать в трей при закрытии",
+    closeToTrayHint:
+      "Окно закроется, приложение останется в трее, а обход продолжит работать.",
     startMinimized: "Запускать свёрнутым",
+    startMinimizedHint: "Окно сразу откроется в трее — удобно вместе с автозапуском.",
     runAtLogin: "Запускать при входе в Windows",
     runAtLoginHint:
       "Приложение появится в трее после входа в систему. Обход при этом продолжает работать по выбранному режиму.",
     gameFilter: "Фильтр игровых портов",
     gameFilterHint:
       "Добавляет обработку портов игр и голосового чата. Указывайте диапазоны через запятую, например 1024-65535.",
+    gamePortsHint:
+      "Диапазоны портов через запятую, например 1024-65535. Пустое поле — без фильтра.",
     tcp: "TCP-порты",
     udp: "UDP-порты",
     engineSection: "Движок",
@@ -331,6 +338,7 @@ const ru = {
     hint: "Если сайты перестают открываться при включённом обходе, приложение перезапустит его само.",
     enable: "Автовосстановление",
     interval: "Интервал проверки, сек",
+    intervalHint: "Как часто проверять доступность сайтов, в секундах (10–900).",
     switchStrategy: "Пробовать следующую стратегию",
     switchHint: "Если простой перезапуск не помог, взять следующую из результатов автоподбора.",
     on: "включено",
@@ -752,7 +760,9 @@ const en: Dict = {
     title: "Settings",
     appearance: "Appearance",
     language: "Language",
+    languageHint: "Interface language. Does not affect the bypass.",
     theme: "Theme",
+    themeHint: "Dark, light or follow the system. Applied instantly.",
     dark: "Dark",
     light: "Light",
     system: "System",
@@ -763,13 +773,18 @@ const en: Dict = {
     startModeHint:
       "\"On demand\" runs the bypass while the app is open. \"Service\" starts it with Windows and keeps it running without a window.",
     closeToTray: "Minimize to tray on close",
+    closeToTrayHint:
+      "The window closes, the app stays in the tray and the bypass keeps running.",
     startMinimized: "Start minimized",
+    startMinimizedHint: "The window opens straight in the tray — handy with autostart.",
     runAtLogin: "Start with Windows",
     runAtLoginHint:
       "The app appears in the tray after you log in. The bypass itself keeps running according to the selected mode.",
     gameFilter: "Game port filter",
     gameFilterHint:
       "Also processes game and voice chat ports. Use comma-separated ranges, e.g. 1024-65535.",
+    gamePortsHint:
+      "Port ranges separated by commas, e.g. 1024-65535. Leave empty for no filter.",
     tcp: "TCP ports",
     udp: "UDP ports",
     engineSection: "Engine",
@@ -831,6 +846,7 @@ const en: Dict = {
     hint: "If sites stop loading while the bypass is on, the app restarts it automatically.",
     enable: "Self-healing",
     interval: "Check interval, sec",
+    intervalHint: "How often to check site reachability, in seconds (10–900).",
     switchStrategy: "Try the next strategy",
     switchHint: "If a plain restart does not help, use the next one from the auto-tune results.",
     on: "on",

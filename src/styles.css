@@ -684,6 +684,14 @@ textarea.input {
   font-size: 12px;
   max-width: 460px;
 }
+/* Explanatory hint under a setting — same look as the diagnostics hints. */
+.setting-row .setting-text p:not(.mono) {
+  color: var(--text-dim);
+  border-left: 2px solid var(--border);
+  padding-left: 9px;
+  margin-top: 5px;
+  line-height: 1.45;
+}
 
 .segmented {
   display: inline-flex;

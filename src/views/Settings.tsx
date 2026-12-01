@@ -325,6 +325,7 @@ export function SettingsView({
         <div className="setting-row">
           <div className="setting-text">
             <b>{t.settings.language}</b>
+            <p>{t.settings.languageHint}</p>
           </div>
           <div className="segmented">
             <button
@@ -344,6 +345,7 @@ export function SettingsView({
         <div className="setting-row">
           <div className="setting-text">
             <b>{t.settings.theme}</b>
+            <p>{t.settings.themeHint}</p>
           </div>
           <div className="segmented">
             <button
@@ -396,6 +398,7 @@ export function SettingsView({
         <div className="setting-row">
           <div className="setting-text">
             <b>{t.settings.closeToTray}</b>
+            <p>{t.settings.closeToTrayHint}</p>
           </div>
           <Switch
             on={snap.config.closeToTray}
@@ -405,6 +408,7 @@ export function SettingsView({
         <div className="setting-row">
           <div className="setting-text">
             <b>{t.settings.startMinimized}</b>
+            <p>{t.settings.startMinimizedHint}</p>
           </div>
           <Switch
             on={snap.config.startMinimized}
@@ -442,24 +446,29 @@ export function SettingsView({
           />
         </div>
         {snap.config.gameFilter && (
-          <div style={{ display: "flex", gap: 12, paddingTop: 14 }}>
-            <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-              <label className="field-label">{t.settings.tcp}</label>
-              <input
-                className="input mono"
-                value={snap.config.gameTcp}
-                onChange={(e) => onPatch({ gameTcp: e.target.value })}
-              />
+          <>
+            <div style={{ display: "flex", gap: 12, paddingTop: 14 }}>
+              <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+                <label className="field-label">{t.settings.tcp}</label>
+                <input
+                  className="input mono"
+                  value={snap.config.gameTcp}
+                  onChange={(e) => onPatch({ gameTcp: e.target.value })}
+                />
+              </div>
+              <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+                <label className="field-label">{t.settings.udp}</label>
+                <input
+                  className="input mono"
+                  value={snap.config.gameUdp}
+                  onChange={(e) => onPatch({ gameUdp: e.target.value })}
+                />
+              </div>
             </div>
-            <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-              <label className="field-label">{t.settings.udp}</label>
-              <input
-                className="input mono"
-                value={snap.config.gameUdp}
-                onChange={(e) => onPatch({ gameUdp: e.target.value })}
-              />
+            <div className="field-hint" style={{ marginTop: 8 }}>
+              {t.settings.gamePortsHint}
             </div>
-          </div>
+          </>
         )}
       </div>
 
@@ -565,6 +574,7 @@ export function SettingsView({
         <div className="setting-row">
           <div className="setting-text">
             <b>{t.watchdog.interval}</b>
+            <p>{t.watchdog.intervalHint}</p>
           </div>
           <input
             className="input mono"

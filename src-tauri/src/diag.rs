@@ -88,6 +88,12 @@ fn extract_state(text: &str) -> Option<String> {
 }
 
 /// Returns whether the service is registered and its current state.
+///
+/// `sc.exe` prints its headers in the OEM code page (CP866 on Russian Windows),
+/// so the localized `SERVICE_NAME`/`ИМЯ_СЛУЖБЫ` label does not survive a UTF-8
+/// read. The state token (`RUNNING`, `STOPPED`, …) is always English, and a
+/// missing service only prints the `1060` error without any state line, so that
+/// is what we key on.
 pub async fn service_info(name: &str) -> (bool, Option<String>) {
     let Some(text) = run("sc.exe", &["query", name]).await else {
         return (false, None);
@@ -95,8 +101,8 @@ pub async fn service_info(name: &str) -> (bool, Option<String>) {
     if text.contains("1060") || text.to_lowercase().contains("does not exist") {
         return (false, None);
     }
-    let installed = text.contains("SERVICE_NAME") || text.contains("ИМЯ_СЛУЖБЫ");
-    (installed, extract_state(&text))
+    let state = extract_state(&text);
+    (state.is_some(), state)
 }
 
 pub async fn tasklist_pid(image: &str) -> Option<u32> {

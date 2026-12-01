@@ -30,7 +30,8 @@ function detail(id: string, data: Record<string, any>, t: Dict): string {
         ? `${t.common.running}: ${data.state ?? t.common.unknown}`
         : t.diag.hints.notInstalled;
     case "windivert":
-      return data.installed ? `${data.state ?? ""}` : t.diag.hints.notInstalled;
+      if (!data.installed) return t.diag.hints.notInstalled;
+      return data.state === "RUNNING" ? t.common.running : (data.state ?? t.common.unknown);
     case "bfe":
       return data.state === "RUNNING"
         ? t.common.running
