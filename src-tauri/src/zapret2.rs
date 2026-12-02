@@ -324,12 +324,19 @@ fn lua_args() -> String {
         let _ = std::fs::write(&quic, QUIC_GOOGLE_BLOB);
     }
     if quic.is_file() {
-        blobs.push_str(&format!("--blob=quic_google@\"{}\" ", quic.display()));
+        blobs.push_str(&blob_arg("quic_google", &quic));
     }
     // The `@` must sit before the quotes, exactly as the upstream examples do.
     format!(
         "{blobs}--lua-init=@\"{p}\\zapret-lib.lua\" --lua-init=@\"{p}\\zapret-antidpi.lua\" --lua-init=@\"{p}\\zapret-auto.lua\""
     )
+}
+
+/// Builds a `--blob` argument. The exact grammar is `<name>:@<file>` — the
+/// colon after the name is mandatory, otherwise the parser reads the drive
+/// letter of the path as part of the identifier (`bad identifier 'x@C'`).
+fn blob_arg(name: &str, path: &std::path::Path) -> String {
+    format!("--blob={name}:@\"{}\" ", path.display())
 }
 
 fn merge_ports(base: &[&str], extra: &str) -> String {
@@ -635,10 +642,17 @@ mod tests {
     }
 
     #[test]
+    fn blob_arg_has_mandatory_colon() {
+        // Regression: `name@file` made winws2 die with "bad identifier 'x@C'".
+        // The grammar is `name:@file`.
+        let p = std::path::Path::new("C:\\dir\\fake.bin");
+        let a = blob_arg("quic_google", p);
+        assert_eq!(a, "--blob=quic_google:@\"C:\\dir\\fake.bin\" ");
+        assert!(a.starts_with("--blob=quic_google:@\""));
+    }
+
+    #[test]
     fn quic_uses_real_google_blob_not_placeholder() {
-        // The built-in `fake_default_quic` is a version-0 packet with no SNI and
-        // fails on ISPs that filter QUIC by SNI. Every profile must send the
-        // captured Google Initial instead.
         for v in [
             "standard",
             "alt",
