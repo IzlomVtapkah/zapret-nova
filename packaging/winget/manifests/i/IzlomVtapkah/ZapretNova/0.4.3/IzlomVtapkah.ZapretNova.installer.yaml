@@ -1,5 +1,5 @@
 PackageIdentifier: IzlomVtapkah.ZapretNova
-PackageVersion: 0.4.2
+PackageVersion: 0.4.3
 InstallerLocale: en-US
 Platform:
   - Windows.Desktop
@@ -17,7 +17,7 @@ UpgradeBehavior: install
 ReleaseDate: 2026-12-02
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/download/v0.4.2/Zapret.Nova_0.4.2_x64-setup.exe
-    InstallerSha256: 9FE0046EC6038541B76F3CD59802E60D01265ECB3F6DC5A2DF57F740DE845D06
+    InstallerUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/download/v0.4.3/Zapret.Nova_0.4.3_x64-setup.exe
+    InstallerSha256: F06E968ABF323BBAE58FF5B16C1489EEBD37FC08410978236BF30054EFDBF072
 ManifestType: installer
 ManifestVersion: 1.9.0

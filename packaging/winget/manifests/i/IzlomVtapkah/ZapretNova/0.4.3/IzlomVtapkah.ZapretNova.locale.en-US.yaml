@@ -1,5 +1,5 @@
 PackageIdentifier: IzlomVtapkah.ZapretNova
-PackageVersion: 0.4.2
+PackageVersion: 0.4.3
 PackageLocale: en-US
 Publisher: IzlomVtapkah
 PublisherUrl: https://github.com/IzlomVtapkah
@@ -22,6 +22,6 @@ Tags:
   - discord
   - telegram
   - proxy
-ReleaseNotesUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/tag/v0.4.2
+ReleaseNotesUrl: https://github.com/IzlomVtapkah/zapret-nova/releases/tag/v0.4.3
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0
