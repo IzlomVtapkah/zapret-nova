@@ -716,6 +716,10 @@ textarea.input {
   background: var(--panel-3);
   color: var(--text);
 }
+.segmented button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 
 /* ---------------- Strategies ---------------- */
 .toolbar {

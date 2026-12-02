@@ -288,6 +288,9 @@ export default function App() {
         // Strategies, the engine card and any known update belong to the old
         // engine, so reload the whole snapshot instead of patching one field.
         setLatest(null);
+        // Auto-tune results are engine-specific; drop them so classic results
+        // are not mistaken for zapret2 ones (and vice versa).
+        setTune(emptyTune);
         await refresh();
       }
     } catch (e) {

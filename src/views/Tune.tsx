@@ -107,6 +107,44 @@ export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply, 
             </p>
             <div className="setting-row" style={{ paddingTop: 12 }}>
               <div className="setting-text">
+                <b>{t.tune.engine}</b>
+                <p>{t.tune.engineHint}</p>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  alignItems: "flex-end",
+                }}
+              >
+                <div className="segmented">
+                  <button
+                    className={snap.config.engine !== "zapret2" ? "on" : ""}
+                    disabled={tune.running}
+                    onClick={() => onPatch({ engine: "zapret" })}
+                  >
+                    {t.settings.engineClassic}
+                  </button>
+                  <button
+                    className={snap.config.engine === "zapret2" ? "on" : ""}
+                    disabled={tune.running}
+                    onClick={() => onPatch({ engine: "zapret2" })}
+                  >
+                    {t.settings.engineNext}
+                  </button>
+                </div>
+                <span className="mono" style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {snap.config.engine === "zapret2"
+                    ? "zapret2 · winws2"
+                    : `${t.settings.engineClassic} · winws`}
+                  {" · "}
+                  {snap.engine.version ?? "—"}
+                </span>
+              </div>
+            </div>
+            <div className="setting-row" style={{ paddingTop: 12 }}>
+              <div className="setting-text">
                 <b>{t.tune.customOnly}</b>
                 <p>{t.tune.customOnlyHint}</p>
               </div>

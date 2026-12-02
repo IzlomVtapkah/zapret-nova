@@ -139,6 +139,9 @@ const ru = {
     customOnly: "Проверять только мои сайты",
     customOnlyHint:
       "Автоподбор будет ориентироваться на сайты из списка «Свои сайты» в настройках, а не на стандартный набор.",
+    engine: "Движок для подбора",
+    engineHint:
+      "Стратегии проверяются для выбранного движка: классический winws (Flowseal) или zapret2 (winws2).",
     duration: "заняло",
     allFailed:
       "Ни одна стратегия не дала результата. Проверьте диагностику: возможно, мешает другой обходчик или провайдер использует другую блокировку.",
@@ -653,6 +656,9 @@ const en: Dict = {
     customOnly: "Test only my own sites",
     customOnlyHint:
       "Auto-tune will focus on the sites from “My sites” in Settings instead of the built-in set.",
+    engine: "Engine to tune",
+    engineHint:
+      "Strategies are tested for the selected engine: classic winws (Flowseal) or zapret2 (winws2).",
     duration: "took",
     allFailed:
       "No strategy worked. Run diagnostics: another bypass tool may be interfering, or your ISP blocks differently.",
