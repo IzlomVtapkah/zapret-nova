@@ -336,41 +336,106 @@ fn ports_of(args: &str) -> Vec<String> {
     out
 }
 
-/// Builds `--new`-separated profiles. Every profile keeps `--out-range=-d10`,
-/// so only the first packets of a connection are inspected: the handshake is
-/// what DPI looks at, and skipping the rest of the stream keeps CPU low.
+/// Builds `--new`-separated profiles for one strategy variant. Each profile
+/// covers HTTP/80 and TLS/443 and (via a fake) QUIC/443. The TCP profiles keep
+/// `--out-range=-d10`, so only the first packets of a connection are inspected:
+/// the handshake is what DPI looks at, and skipping the rest of the stream
+/// keeps CPU low.
 fn profile_set(variant: &str, game_tcp: &str, game_udp: &str) -> String {
-    let base = match variant {
-        "alt" => concat!(
-            "--filter-tcp=80 --filter-l7=http --out-range=-d10 --payload=http_req ",
-            "--lua-desync=fake:blob=fake_default_http:tcp_md5 ",
-            "--lua-desync=multisplit:pos=method+2,midsld --new ",
-            "--filter-tcp=443 --filter-l7=tls --out-range=-d10 --payload=tls_client_hello ",
-            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 ",
-            "--lua-desync=multisplit:pos=1,midsld --new ",
-            "--filter-udp=443 --filter-l7=quic --payload=quic_initial ",
-            "--lua-desync=fake:blob=fake_default_quic:repeats=8"
+    const HTTP: &str = "--filter-tcp=80 --filter-l7=http --out-range=-d10 --payload=http_req";
+    const TLS: &str =
+        "--filter-tcp=443 --filter-l7=tls --out-range=-d10 --payload=tls_client_hello";
+    const QUIC: &str = "--filter-udp=443 --filter-l7=quic --payload=quic_initial";
+    const QUIC_FAKE: &str = "--lua-desync=fake:blob=fake_default_quic:repeats=6";
+
+    // HTTP / TLS / QUIC desync chains — every action already carries its
+    // `--lua-desync=` prefix. `oob` and `wssize` are wired up separately below
+    // because they need non-standard filters.
+    let (http, tls, quic) = match variant {
+        "multisplit" => (
+            "--lua-desync=multisplit:pos=method+2",
+            "--lua-desync=multisplit:pos=1,midsld",
+            QUIC_FAKE,
         ),
-        "fake" => concat!(
-            "--filter-tcp=80 --filter-l7=http --out-range=-d10 --payload=http_req ",
-            "--lua-desync=fake:blob=fake_default_http:tcp_md5 --new ",
-            "--filter-tcp=443 --filter-l7=tls --out-range=-d10 --payload=tls_client_hello ",
-            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --new ",
-            "--filter-udp=443 --filter-l7=quic --payload=quic_initial ",
-            "--lua-desync=fake:blob=fake_default_quic:repeats=6"
+        "multidisorder" => (
+            "--lua-desync=multidisorder:pos=method+2",
+            "--lua-desync=multidisorder:pos=1,midsld",
+            QUIC_FAKE,
         ),
-        _ => concat!(
-            "--filter-tcp=80 --filter-l7=http --out-range=-d10 --payload=http_req ",
-            "--lua-desync=fake:blob=fake_default_http:tcp_md5 ",
-            "--lua-desync=multisplit:pos=method+2 --new ",
-            "--filter-tcp=443 --filter-l7=tls --out-range=-d10 --payload=tls_client_hello ",
-            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 ",
-            "--lua-desync=multidisorder:pos=1,midsld --new ",
-            "--filter-udp=443 --filter-l7=quic --payload=quic_initial ",
-            "--lua-desync=fake:blob=fake_default_quic:repeats=6"
+        "fakedsplit" => (
+            "--lua-desync=fakedsplit:pos=method+2:pattern=fake_default_http:tcp_md5",
+            "--lua-desync=fakedsplit:pos=1:pattern=fake_default_tls:tcp_md5",
+            QUIC_FAKE,
+        ),
+        "fakeddisorder" => (
+            "--lua-desync=fakeddisorder:pos=method+2:pattern=fake_default_http:tcp_md5",
+            "--lua-desync=fakeddisorder:pos=1:pattern=fake_default_tls:tcp_md5",
+            QUIC_FAKE,
+        ),
+        "hostfake" => (
+            "--lua-desync=hostfakesplit:tcp_md5",
+            "--lua-desync=hostfakesplit:tcp_md5",
+            QUIC_FAKE,
+        ),
+        "fake-hostfake" => (
+            "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=hostfakesplit:tcp_md5",
+            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=hostfakesplit:tcp_md5",
+            QUIC_FAKE,
+        ),
+        "syndata" => (
+            "--lua-desync=syndata:blob=fake_default_http:tcp_md5",
+            "--lua-desync=syndata:blob=fake_default_tls:tcp_md5",
+            QUIC_FAKE,
+        ),
+        "seqovl" => (
+            "--lua-desync=multisplit:pos=method+2:seqovl=1",
+            "--lua-desync=multisplit:pos=midsld:seqovl=1",
+            QUIC_FAKE,
+        ),
+        "fake" => (
+            "--lua-desync=fake:blob=fake_default_http:tcp_md5",
+            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000",
+            QUIC_FAKE,
+        ),
+        "alt" => (
+            "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=multisplit:pos=method+2,midsld",
+            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=multisplit:pos=1,midsld",
+            "--lua-desync=fake:blob=fake_default_quic:repeats=8",
+        ),
+        // "standard" and anything unknown fall back to the reference profile
+        // from `config.default`.
+        _ => (
+            "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=multisplit:pos=method+2",
+            "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=multidisorder:pos=1,midsld",
+            QUIC_FAKE,
         ),
     };
-    let mut out = String::from(base);
+
+    let mut out = String::new();
+    if variant == "oob" {
+        // OOB shifts sequence numbers and inserts a byte into the first data
+        // packet. It cannot be payload-filtered, so it hooks the first packet
+        // of every TCP flow via `--in-range=-s1`.
+        out.push_str("--filter-tcp=80 --in-range=-s1 --lua-desync=oob:urp=b --new ");
+        out.push_str("--filter-tcp=443 --in-range=-s1 --lua-desync=oob:urp=b --new ");
+    } else if variant == "syndata" {
+        // syndata injects a payload into the TCP SYN, so it must run on the
+        // handshake without a `--payload` filter (the SYN carries no payload).
+        out.push_str("--filter-tcp=80 --lua-desync=syndata:blob=fake_default_http:tcp_md5 --new ");
+        out.push_str("--filter-tcp=443 --lua-desync=syndata:blob=fake_default_tls:tcp_md5 --new ");
+    } else if variant == "wssize" {
+        // wssize spoofs the TCP window in the handshake, so the TLS part also
+        // drops the `--payload` filter; HTTP keeps a plain fake fallback.
+        out.push_str(&format!(
+            "{HTTP} --lua-desync=fake:blob=fake_default_http:tcp_md5 --new "
+        ));
+        out.push_str("--filter-tcp=443 --lua-desync=wssize:wsize=1:scale=6 --new ");
+    } else {
+        out.push_str(&format!("{HTTP} {http} --new "));
+        out.push_str(&format!("{TLS} {tls} --new "));
+    }
+    out.push_str(&format!("{QUIC} {quic}"));
+
     if !game_tcp.trim().is_empty() {
         out.push_str(&format!(
             " --new --filter-tcp={game_tcp} --lua-desync=multisplit:pos=1"
@@ -384,6 +449,27 @@ fn profile_set(variant: &str, game_tcp: &str, game_udp: &str) -> String {
     out
 }
 
+/// Human-readable desync tags shown as chips in the Strategies tab.
+fn desyncs_of(variant: &str) -> Vec<String> {
+    let tags: &[&str] = match variant {
+        "standard" => &["fake", "multisplit", "multidisorder"],
+        "alt" => &["fake", "multisplit"],
+        "fake" => &["fake"],
+        "multisplit" => &["multisplit"],
+        "multidisorder" => &["multidisorder"],
+        "fakedsplit" => &["fake", "fakedsplit"],
+        "fakeddisorder" => &["fake", "fakeddisorder"],
+        "hostfake" => &["fake", "hostfakesplit"],
+        "fake-hostfake" => &["fake", "hostfakesplit"],
+        "syndata" => &["syndata", "fake"],
+        "seqovl" => &["multisplit", "seqovl"],
+        "oob" => &["oob"],
+        "wssize" => &["wssize", "fake"],
+        _ => &["fake"],
+    };
+    tags.iter().map(|s| s.to_string()).collect()
+}
+
 /// Profiles shown in the Strategies tab when the zapret2 engine is selected.
 /// `game_tcp` / `game_udp` are already empty when the game filter is off.
 pub fn strategies(game_tcp: &str, game_udp: &str) -> Vec<Strategy> {
@@ -392,36 +478,28 @@ pub fn strategies(game_tcp: &str, game_udp: &str) -> Vec<Strategy> {
     }
     let wf = wf_args(game_tcp, game_udp);
     let lua = lua_args();
-    let variants: [(&str, &str, &str, Vec<&str>, Vec<&str>); 3] = [
-        (
-            "z2:standard",
-            "zapret2 · Standard",
-            "standard",
-            vec!["fake", "multisplit", "disorder"],
-            vec!["fake-tls", "quic"],
-        ),
-        (
-            "z2:alt",
-            "zapret2 · Alternative",
-            "alt",
-            vec!["fake", "multisplit"],
-            vec!["fake-tls", "quic"],
-        ),
-        (
-            "z2:fake",
-            "zapret2 · Simple fake",
-            "fake",
-            vec!["fake"],
-            vec!["fake-tls", "quic"],
-        ),
+    // Ordered from "most likely" to "last resort". `standard` mirrors the
+    // upstream `config.default`; the rest cover the blockcheck2 technique
+    // families (fake / split / disorder / faked / hostfake / syndata / seqovl /
+    // oob / wssize). Autotune sweeps them in this order.
+    let defs: [(&str, &str, &str); 13] = [
+        ("z2:standard", "zapret2 · Standard", "standard"),
+        ("z2:alt", "zapret2 · Alternative", "alt"),
+        ("z2:fake", "zapret2 · Simple fake", "fake"),
+        ("z2:multisplit", "zapret2 · Multisplit", "multisplit"),
+        ("z2:multidisorder", "zapret2 · Multidisorder", "multidisorder"),
+        ("z2:fakedsplit", "zapret2 · Fake split", "fakedsplit"),
+        ("z2:fakeddisorder", "zapret2 · Fake disorder", "fakeddisorder"),
+        ("z2:hostfake", "zapret2 · Host-fake split", "hostfake"),
+        ("z2:fake-hostfake", "zapret2 · Fake + host-fake", "fake-hostfake"),
+        ("z2:syndata", "zapret2 · SYN data", "syndata"),
+        ("z2:seqovl", "zapret2 · Seq-overlap", "seqovl"),
+        ("z2:oob", "zapret2 · OOB byte", "oob"),
+        ("z2:wssize", "zapret2 · Window size", "wssize"),
     ];
-    variants
-        .into_iter()
-        .map(|(id, name, variant, desyncs, features)| {
-            let args = format!(
-                "{wf} {lua} {}",
-                profile_set(variant, game_tcp, game_udp)
-            );
+    defs.into_iter()
+        .map(|(id, name, variant)| {
+            let args = format!("{wf} {lua} {}", profile_set(variant, game_tcp, game_udp));
             Strategy {
                 id: id.to_string(),
                 name: name.to_string(),
@@ -429,8 +507,8 @@ pub fn strategies(game_tcp: &str, game_udp: &str) -> Vec<Strategy> {
                 variant: String::new(),
                 ports: ports_of(&args),
                 args,
-                desyncs: desyncs.into_iter().map(|s| s.to_string()).collect(),
-                features: features.into_iter().map(|s| s.to_string()).collect(),
+                desyncs: desyncs_of(variant),
+                features: vec!["fake-tls".to_string(), "quic".to_string()],
                 file: String::new(),
             }
         })
@@ -477,5 +555,53 @@ mod tests {
         assert_eq!(on.matches("--new").count(), 4);
         assert!(on.contains("--filter-tcp=1024-65535 --lua-desync=multisplit:pos=1"));
         assert!(on.contains("--filter-udp=1024-65535 --lua-desync=multisplit:pos=1"));
+    }
+
+    #[test]
+    fn every_variant_is_well_formed() {
+        let variants = [
+            "standard",
+            "alt",
+            "fake",
+            "multisplit",
+            "multidisorder",
+            "fakedsplit",
+            "fakeddisorder",
+            "hostfake",
+            "fake-hostfake",
+            "syndata",
+            "seqovl",
+            "oob",
+            "wssize",
+        ];
+        for v in variants {
+            let p = profile_set(v, "", "");
+            // http + tls + quic => exactly two separators, three profiles.
+            assert_eq!(p.matches("--new").count(), 2, "variant {v}: profile count");
+            assert!(p.starts_with("--filter-tcp=80"), "variant {v}: http first");
+            assert!(
+                p.contains("--filter-udp=443 --filter-l7=quic"),
+                "variant {v}: quic block"
+            );
+            assert!(!p.contains(",,"), "variant {v}: empty port list");
+            assert!(!p.contains("  "), "variant {v}: double space");
+        }
+    }
+
+    #[test]
+    fn oob_hooks_first_packet_without_payload_filter() {
+        let p = profile_set("oob", "", "");
+        assert!(p.contains("--in-range=-s1 --lua-desync=oob:urp=b"));
+        // OOB cannot be payload-filtered, so no payload filter on the TCP part.
+        assert!(!p.contains("--payload=http_req"));
+        assert!(p.contains("--filter-udp=443"));
+    }
+
+    #[test]
+    fn fake_hostfake_chains_two_instances() {
+        let p = profile_set("fake-hostfake", "", "");
+        assert!(p.contains(
+            "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=hostfakesplit:tcp_md5"
+        ));
     }
 }
