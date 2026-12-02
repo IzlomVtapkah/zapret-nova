@@ -1,4 +1,9 @@
 # Zapret Nova
+
+[![Downloads](https://img.shields.io/github/downloads/IzlomVtapkah/zapret-nova/total?label=downloads&color=2ea44f)](../../releases)
+[![Latest release](https://img.shields.io/github/v/release/IzlomVtapkah/zapret-nova?label=release&color=4c8eda)](../../releases/latest)
+[![License](https://img.shields.io/github/license/IzlomVtapkah/zapret-nova?label=license&color=6b7280)](LICENSE)
+
 <img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/cf2c9669-2c11-4eff-b44c-7a66c4104b81" />
 <img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/48873c83-50c5-4173-9c1f-f6e65d21b367" />
 <img width="1202" height="852" alt="image" src="https://github.com/user-attachments/assets/19deaecf-cdcf-4a7c-b944-b069295f2a8d" />
