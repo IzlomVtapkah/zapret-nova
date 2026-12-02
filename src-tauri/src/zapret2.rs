@@ -16,6 +16,15 @@ use crate::strategy::Strategy;
 
 const REPO: &str = "bol-van/zapret2";
 
+/// Real captured Google QUIC Initial (SNI `www.google.com`). Many providers
+/// (e.g. Russian ISPs) block YouTube/googlevideo by the SNI inside the QUIC
+/// Initial. Sending a decoy Initial with an *allowed* SNI tricks the stateful
+/// DPI into letting the flow through — this is exactly what the classic
+/// Flowseal profiles do. zapret2's built-in `fake_default_quic` is a version-0
+/// packet with no SNI, which is not enough for these providers.
+const QUIC_GOOGLE_BLOB: &[u8] =
+    include_bytes!("../assets/fake/quic_initial_www_google_com.bin");
+
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent("ZapretNova/0.4 (+https://github.com/bol-van/zapret2)")
@@ -117,6 +126,13 @@ fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
         } else if parts.len() == 3 && parts[1] == "lua" && parts[2].ends_with(".lua") {
             lua += 1;
             Some(format!("lua/{}", parts[2]))
+        } else if parts.len() == 4
+            && parts[1] == "files"
+            && parts[2] == "fake"
+            && parts[3].ends_with(".bin")
+        {
+            // Real fake payloads (QUIC/TLS/HTTP captures) used by the profiles.
+            Some(format!("files/fake/{}", parts[3]))
         } else {
             None
         };
@@ -297,9 +313,22 @@ pub fn run_paths() -> Option<(String, String)> {
 fn lua_args() -> String {
     let lua = paths::engine2_lua();
     let p = lua.display();
+    // Load the real Google QUIC fake as the `quic_google` blob. If an
+    // already-installed engine predates `files/fake`, materialise the blob
+    // from the embedded copy so no full engine re-download is required.
+    let mut blobs = String::new();
+    let fake_dir = paths::engine2_fake();
+    let _ = std::fs::create_dir_all(&fake_dir);
+    let quic = fake_dir.join("quic_initial_www_google_com.bin");
+    if !quic.is_file() {
+        let _ = std::fs::write(&quic, QUIC_GOOGLE_BLOB);
+    }
+    if quic.is_file() {
+        blobs.push_str(&format!("--blob=quic_google@\"{}\" ", quic.display()));
+    }
     // The `@` must sit before the quotes, exactly as the upstream examples do.
     format!(
-        "--lua-init=@\"{p}\\zapret-lib.lua\" --lua-init=@\"{p}\\zapret-antidpi.lua\" --lua-init=@\"{p}\\zapret-auto.lua\""
+        "{blobs}--lua-init=@\"{p}\\zapret-lib.lua\" --lua-init=@\"{p}\\zapret-antidpi.lua\" --lua-init=@\"{p}\\zapret-auto.lua\""
     )
 }
 
@@ -346,7 +375,7 @@ fn profile_set(variant: &str, game_tcp: &str, game_udp: &str) -> String {
     const TLS: &str =
         "--filter-tcp=443 --filter-l7=tls --out-range=-d10 --payload=tls_client_hello";
     const QUIC: &str = "--filter-udp=443 --filter-l7=quic --payload=quic_initial";
-    const QUIC_FAKE: &str = "--lua-desync=fake:blob=fake_default_quic:repeats=6";
+    const QUIC_FAKE: &str = "--lua-desync=fake:blob=quic_google:repeats=6";
 
     // HTTP / TLS / QUIC desync chains — every action already carries its
     // `--lua-desync=` prefix. `oob` and `wssize` are wired up separately below
@@ -400,7 +429,7 @@ fn profile_set(variant: &str, game_tcp: &str, game_udp: &str) -> String {
         "alt" => (
             "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=multisplit:pos=method+2,midsld",
             "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=multisplit:pos=1,midsld",
-            "--lua-desync=fake:blob=fake_default_quic:repeats=8",
+            "--lua-desync=fake:blob=quic_google:repeats=8",
         ),
         // "standard" and anything unknown fall back to the reference profile
         // from `config.default`.
@@ -603,5 +632,31 @@ mod tests {
         assert!(p.contains(
             "--lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=hostfakesplit:tcp_md5"
         ));
+    }
+
+    #[test]
+    fn quic_uses_real_google_blob_not_placeholder() {
+        // The built-in `fake_default_quic` is a version-0 packet with no SNI and
+        // fails on ISPs that filter QUIC by SNI. Every profile must send the
+        // captured Google Initial instead.
+        for v in [
+            "standard",
+            "alt",
+            "fake",
+            "multisplit",
+            "multidisorder",
+            "fakedsplit",
+            "fakeddisorder",
+            "hostfake",
+            "fake-hostfake",
+            "syndata",
+            "seqovl",
+            "oob",
+            "wssize",
+        ] {
+            let p = profile_set(v, "", "");
+            assert!(!p.contains("fake_default_quic"), "variant {v} still uses placeholder");
+            assert!(p.contains("blob=quic_google"), "variant {v} missing real quic blob");
+        }
     }
 }

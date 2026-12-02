@@ -77,6 +77,12 @@ pub fn engine2_lua() -> PathBuf {
     engine2_dir().join("lua")
 }
 
+/// Fake payload blobs shipped in zapret2's `files/fake` (e.g. real captured
+/// Google QUIC Initials used to defeat SNI-based DPI).
+pub fn engine2_fake() -> PathBuf {
+    engine2_dir().join("files").join("fake")
+}
+
 pub fn engine2_version_file() -> PathBuf {
     engine2_dir().join(".version")
 }
