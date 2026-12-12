@@ -166,6 +166,44 @@ export function SettingsView({
     }
   };
 
+  const removeEngine = async () => {
+    if (!window.confirm(t.settings.removeEngineConfirm)) return;
+    setBusyAction("engine-remove");
+    try {
+      await api.engineRemove();
+      onToast("ok", t.settings.removeEngineDone);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const removeDriver = async () => {
+    if (!window.confirm(t.settings.removeDriverHint)) return;
+    setBusyAction("driver-remove");
+    try {
+      await api.driverRemove();
+      onToast("ok", t.settings.removeDriverDone);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const clearTraces = async () => {
+    setBusyAction("traces");
+    try {
+      await api.tracesClear();
+      onToast("ok", t.settings.tracesDone);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const exportDiag = async () => {
     setBusyAction("diag");
     try {
@@ -911,6 +949,44 @@ export function SettingsView({
           <button className="btn sm danger" onClick={killWinws} disabled={killing}>
             {killing ? <Spinner /> : <Icon name="stop" size={14} />}
             {t.settings.killWinws}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.removeEngine}</b>
+            <p>{t.settings.removeEngineHint}</p>
+          </div>
+          <button
+            className="btn sm danger"
+            onClick={removeEngine}
+            disabled={busyAction === "engine-remove"}
+          >
+            {busyAction === "engine-remove" ? <Spinner /> : <Icon name="trash" size={14} />}
+            {t.settings.removeEngine}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.removeDriver}</b>
+            <p>{t.settings.removeDriverHint}</p>
+          </div>
+          <button
+            className="btn sm danger"
+            onClick={removeDriver}
+            disabled={busyAction === "driver-remove"}
+          >
+            {busyAction === "driver-remove" ? <Spinner /> : <Icon name="shield" size={14} />}
+            {t.settings.removeDriver}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.clearTraces}</b>
+            <p>{t.settings.clearTracesHint}</p>
+          </div>
+          <button className="btn sm" onClick={clearTraces} disabled={busyAction === "traces"}>
+            {busyAction === "traces" ? <Spinner /> : <Icon name="terminal" size={14} />}
+            {t.settings.clearTraces}
           </button>
         </div>
         <div className="setting-row">

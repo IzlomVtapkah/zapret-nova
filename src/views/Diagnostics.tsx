@@ -184,16 +184,20 @@ export function DiagnosticsView({ t, checks, running, onRun, onToast }: Props) {
                     {c.data.probes.map((p: any) => (
                       <span
                         key={p.key}
-                        className={`probe ${p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"}`}
+                        className={`probe ${
+                          p.skipped ? "warn" : p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"
+                        }`}
                         title={p.error ?? undefined}
                       >
                         {p.group === "custom" ? "★ " : ""}
                         {p.kind === "video" ? `${t.tune.video}: ` : ""}
                         {p.host}
                         {p.kind === "quic" ? " (QUIC)" : ""}
-                        {p.ok
-                          ? ` · ${p.ms} ${t.common.ms}${p.bytes ? ` · ${Math.round(p.bytes / 1024)} KB` : ""}`
-                          : ` · ${p.error ?? "fail"}`}
+                        {p.skipped
+                          ? ` · ${t.tune.videoUnverified}`
+                          : p.ok
+                            ? ` · ${p.ms} ${t.common.ms}${p.bytes ? ` · ${Math.round(p.bytes / 1024)} KB` : ""}`
+                            : ` · ${p.error ?? "fail"}`}
                       </span>
                     ))}
                   </div>

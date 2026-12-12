@@ -719,7 +719,13 @@ async fn apply_strategy_safe(
             )
             .await
             {
-                Ok(probe) => Some(probe.ok),
+                Ok(probe) => {
+                    if probe.skipped {
+                        None
+                    } else {
+                        Some(probe.ok)
+                    }
+                }
                 Err(_) => Some(false),
             };
             return Ok(ApplyOutcome {
@@ -807,6 +813,57 @@ async fn force_cleanup(app: AppHandle, state: State<'_, AppState>) -> Result<Run
     refresh_tray(&app);
     let _ = app.emit("runtime-changed", ());
     Ok(rt)
+}
+
+/// Fully removes both engine trees (classic + zapret2) and their rollback
+/// copies. User lists are kept in `lists-keep`, config and strategies stay.
+#[tauri::command]
+async fn engine_remove(app: AppHandle, state: State<'_, AppState>) -> Result<Runtime, String> {
+    let client = host::ensure(&app).await?;
+    *state.host.lock().await = Some(client.clone());
+    let _ = client
+        .call(serde_json::json!({ "cmd": "service", "op": "remove", "name": SERVICE_NAME }))
+        .await;
+    let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let removed = engine::remove_installed();
+    accumulate_uptime(&app);
+    *state.started_at.lock().unwrap() = None;
+    *state.active_strategy.lock().unwrap() = None;
+    let rt = runtime_now(&state).await;
+    refresh_tray(&app);
+    let _ = app.emit("runtime-changed", ());
+    if removed {
+        Ok(rt)
+    } else {
+        Err("Движок не был установлен".into())
+    }
+}
+
+/// Unregisters the WinDivert kernel service and deletes its driver files.
+/// The next bypass start installs a fresh driver automatically.
+#[tauri::command]
+async fn driver_remove(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let client = host::ensure(&app).await?;
+    *state.host.lock().await = Some(client.clone());
+    let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
+    client
+        .call(serde_json::json!({ "cmd": "windivert", "op": "remove" }))
+        .await?;
+    engine::remove_driver_files();
+    *state.started_at.lock().unwrap() = None;
+    *state.active_strategy.lock().unwrap() = None;
+    refresh_tray(&app);
+    let _ = app.emit("runtime-changed", ());
+    Ok(())
+}
+
+/// Clears logs, temporary files and the saved tune report.
+#[tauri::command]
+async fn traces_clear() -> Result<(), String> {
+    engine::clear_traces();
+    Ok(())
 }
 
 #[tauri::command]
@@ -2721,6 +2778,9 @@ pub fn run() {
             apply_strategy_safe,
             apply_network_tweaks,
             force_cleanup,
+            engine_remove,
+            driver_remove,
+            traces_clear,
             run_diagnostics,
             export_diagnostics,
             run_tune,

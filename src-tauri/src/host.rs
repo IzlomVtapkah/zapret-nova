@@ -659,6 +659,45 @@ async fn dispatch(shared: &Arc<Shared>, req: &Value) -> Value {
                 "error": error
             })
         }
+        "windivert" => {
+            // Drops the WinDivert kernel service registration. The driver is
+            // installed on demand by winws, so a clean uninstall just removes
+            // the service and lets the next start register it again.
+            let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("remove");
+            if op != "remove" {
+                return json!({ "ok": false, "error": "неизвестная операция с драйвером" });
+            }
+            for image in ["winws.exe", "winws2.exe"] {
+                let _ = Command::new("taskkill")
+                    .args(["/IM", image, "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .await;
+            }
+            let _ = Command::new("sc.exe")
+                .args(["stop", "WinDivert"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            match Command::new("sc.exe")
+                .args(["delete", "WinDivert"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .await
+            {
+                Ok(o) => {
+                    let text = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    // 1060 = service does not exist, which is the goal state.
+                    json!({ "ok": o.status.success() || text.contains("1060"), "out": text })
+                }
+                Err(e) => json!({ "ok": false, "error": format!("sc.exe: {e}") }),
+            }
+        }
         "hosts" => {
             let op = req.get("op").and_then(|v| v.as_str()).unwrap_or_default();
             let path = std::path::Path::new(r"C:\Windows\System32\drivers\etc\hosts");

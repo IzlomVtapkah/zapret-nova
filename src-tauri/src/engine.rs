@@ -26,34 +26,37 @@ fn http() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-pub async fn fetch_latest() -> Result<Release, String> {
-    let value: serde_json::Value = http()
-        .get("https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest")
-        .send()
-        .await
-        .map_err(|e| format!("Нет связи с GitHub: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Некорректный ответ GitHub: {e}"))?;
+/// Upstream switched the release to the zapret2 core in 2.0.0: the zip now
+/// contains `bin/winws2.exe` plus Lua scripts and no `.bat` strategies. The
+/// classic engine (`.bat` + `winws.exe`) therefore stays on the newest 1.x
+/// release, while 2.x is served by the separate `zapret2` engine.
+fn classic_tag(tag: &str) -> bool {
+    tag.trim()
+        .trim_start_matches('v')
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major <= 1)
+}
 
+fn release_from(value: &serde_json::Value) -> Option<Release> {
     let tag = value
         .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or("В релизе нет тега")?
+        .and_then(|v| v.as_str())?
         .trim()
         .trim_start_matches('v')
         .to_string();
-
     let asset = value
         .get("assets")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| {
-            arr.iter()
-                .find(|a| a.get("name").and_then(|n| n.as_str()).is_some_and(|n| n.ends_with(".zip")))
-        })
-        .ok_or("В релизе нет zip-архива")?;
+        .and_then(|v| v.as_array())?
+        .iter()
+        .find(|a| {
+            a.get("name")
+                .and_then(|n| n.as_str())
+                .is_some_and(|n| n.ends_with(".zip"))
+        })?;
 
-    Ok(Release {
+    Some(Release {
         version: tag,
         url: asset
             .get("browser_download_url")
@@ -79,6 +82,57 @@ pub async fn fetch_latest() -> Result<Release, String> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
     })
+}
+
+async fn fetch_releases() -> Result<Vec<serde_json::Value>, String> {
+    let list: Vec<serde_json::Value> = http()
+        .get("https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases?per_page=60")
+        .send()
+        .await
+        .map_err(|e| format!("Нет связи с GitHub: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Некорректный ответ GitHub: {e}"))?;
+    Ok(list.into_iter().filter(|r| {
+        !r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+            && !r.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false)
+    }).collect())
+}
+
+/// Latest classic (1.x) engine release.
+pub async fn fetch_latest() -> Result<Release, String> {
+    fetch_classic(None).await
+}
+
+/// Picks the newest classic release, or an exact tag when one is requested.
+fn pick_release<'a>(
+    releases: &'a [serde_json::Value],
+    version: Option<&str>,
+) -> Option<&'a serde_json::Value> {
+    match version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(wanted) => releases.iter().find(|r| {
+            r.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t.trim().trim_start_matches('v') == wanted.trim_start_matches('v'))
+        }),
+        None => releases.iter().find(|r| {
+            r.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(classic_tag)
+        }),
+    }
+}
+
+/// One specific classic release, or the newest one when `version` is empty.
+pub async fn fetch_classic(version: Option<&str>) -> Result<Release, String> {
+    let releases = fetch_releases().await?;
+    let picked = pick_release(&releases, version);
+    picked
+        .and_then(release_from)
+        .ok_or_else(|| match version {
+            Some(v) => format!("Релиз {v} не найден"),
+            None => "Не найден классический движок (1.x)".to_string(),
+        })
 }
 
 fn emit_stage(app: Option<&AppHandle>, stage: &str, detail: &str) {
@@ -155,6 +209,16 @@ pub fn driver_ready() -> bool {
 pub fn ensure_user_lists() {
     let lists = paths::engine_lists();
     let _ = std::fs::create_dir_all(&lists);
+    // Lists kept across a full engine removal are restored on the fresh install.
+    let kept = paths::data_root().join("lists-keep");
+    if let Ok(entries) = std::fs::read_dir(&kept) {
+        for entry in entries.flatten() {
+            let target = lists.join(entry.file_name());
+            if entry.path().is_file() && !target.exists() {
+                let _ = std::fs::copy(entry.path(), &target);
+            }
+        }
+    }
     for name in [
         "list-general-user.txt",
         "list-exclude-user.txt",
@@ -182,16 +246,7 @@ pub fn ensure_user_lists() {
 
 /// Downloads and installs the engine. Old user lists are preserved.
 pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result<Release, String> {
-    let release = match version {
-        Some(v) if !v.is_empty() => {
-            let mut r = fetch_latest().await?;
-            if r.version != v {
-                r.version = v;
-            }
-            r
-        }
-        _ => fetch_latest().await?,
-    };
+    let release = fetch_classic(version.as_deref()).await?;
 
     emit_stage(app, "download", &format!("Скачивание {}", release.version));
     let resp = http()
@@ -222,7 +277,8 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
         .await
         .map_err(|e| e.to_string())??;
 
-    let root = find_root(&extract_dir).ok_or("В архиве нет bin/winws.exe")?;
+    let root = find_root(&extract_dir)
+        .ok_or("В архиве нет bin/winws.exe: возможно, это сборка на ядре zapret2")?;
 
     emit_stage(app, "install", "Установка движка");
     let engine = paths::engine_dir();
@@ -372,7 +428,7 @@ fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Deletes a directory tree, retrying briefly: antivirus or a driver that is
 /// still unloading can hold a file open for a moment. A file that stays locked
 /// is simply left for `cleanup_stale` on the next start (and for the reboot).
-fn remove_tree_retry(path: &Path) {
+pub(crate) fn remove_tree_retry(path: &Path) {
     for _ in 0..6 {
         if !path.exists() {
             return;
@@ -416,4 +472,133 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Keeps the user's own `*-user.txt` lists so a full engine removal does not
+/// throw away their domains/ipsets. Restored by `ensure_user_lists` on the
+/// next install.
+fn keep_user_lists(engine: &Path) -> bool {
+    let lists = engine.join("lists");
+    let Ok(entries) = std::fs::read_dir(&lists) else {
+        return false;
+    };
+    let keep = paths::data_root().join("lists-keep");
+    let _ = std::fs::create_dir_all(&keep);
+    let mut any = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with("-user.txt") && entry.path().is_file() {
+            if std::fs::copy(entry.path(), keep.join(&name)).is_ok() {
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// Removes both engine trees, rollback leftovers and version markers.
+/// User lists are copied to `lists-keep` first; config and strategies stay.
+pub fn remove_installed() -> bool {
+    keep_user_lists(&paths::engine_dir());
+    let mut removed = false;
+    for dir in [
+        paths::engine_dir(),
+        paths::engine_prev_dir(),
+        paths::engine2_dir(),
+    ] {
+        if dir.exists() {
+            remove_tree_retry(&dir);
+            removed = true;
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(paths::data_root()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("engine.old")
+                || name == "engine.new"
+                || name.starts_with("engine.rollback")
+            {
+                remove_tree_retry(&entry.path());
+            }
+        }
+    }
+    removed
+}
+
+/// Deletes the WinDivert driver files shipped with both engines. The kernel
+/// service registration is dropped separately by the elevated helper.
+pub fn remove_driver_files() -> bool {
+    let mut removed = false;
+    for dir in [paths::engine_bin(), paths::engine2_bin()] {
+        for name in ["WinDivert64.sys", "WinDivert.dll"] {
+            let file = dir.join(name);
+            if file.is_file() && std::fs::remove_file(&file).is_ok() {
+                removed = true;
+            }
+        }
+    }
+    removed
+}
+
+/// Clears logs, temporary files and the last tune report. Configuration,
+/// user lists and imported strategies are untouched.
+pub fn clear_traces() {
+    for dir in [paths::logs_dir(), paths::tmp_dir()] {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    remove_tree_retry(&p);
+                } else {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(paths::data_root().join("last-tune.json"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn release(tag: &str) -> serde_json::Value {
+        json!({
+            "tag_name": tag,
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-01-01T00:00:00Z",
+            "body": "",
+            "assets": [{
+                "name": format!("zapret-discord-youtube-{tag}.zip"),
+                "browser_download_url": "https://example.test/x.zip",
+                "size": 1795254
+            }]
+        })
+    }
+
+    #[test]
+    fn classic_tag_stays_on_one_x() {
+        assert!(classic_tag("1.10.4"));
+        assert!(classic_tag("v1.9.9d"));
+        assert!(!classic_tag("2.0.0"));
+        assert!(!classic_tag("2.0.0-rc3"));
+    }
+
+    #[test]
+    fn latest_classic_is_picked_not_zapret2() {
+        let list = vec![release("2.0.0"), release("1.10.4"), release("1.10.3")];
+        let picked = pick_release(&list, None).and_then(release_from).unwrap();
+        assert_eq!(picked.version, "1.10.4");
+    }
+
+    #[test]
+    fn exact_version_is_honoured() {
+        let list = vec![release("2.0.0"), release("1.10.3"), release("1.10.4")];
+        let picked = pick_release(&list, Some("1.10.3"))
+            .and_then(release_from)
+            .unwrap();
+        assert_eq!(picked.version, "1.10.3");
+    }
 }

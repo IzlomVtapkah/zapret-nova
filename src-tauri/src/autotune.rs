@@ -12,22 +12,59 @@ use crate::strategy::Strategy;
 pub struct Target {
     pub key: &'static str,
     pub host: &'static str,
+    /// Path of a URL that the real server answers with 200 and a real body.
+    /// A bare `/` would return 404 on asset hosts and look like a block.
+    pub path: &'static str,
+    /// Smallest body that proves content really arrived. Tiny JSON endpoints
+    /// need a lower bar than HTML pages.
+    pub min_bytes: u64,
     pub group: &'static str,
 }
 
 pub const TARGETS: &[Target] = &[
-    Target { key: "yt_web", host: "www.youtube.com", group: "youtube" },
-    Target { key: "yt_img", host: "i.ytimg.com", group: "youtube" },
-    Target { key: "dc_main", host: "discord.com", group: "discord" },
-    Target { key: "dc_gateway", host: "gateway.discord.gg", group: "discord" },
-    Target { key: "dc_cdn", host: "cdn.discordapp.com", group: "discord" },
-    Target { key: "google", host: "www.google.com", group: "google" },
-    Target { key: "cf", host: "www.cloudflare.com", group: "cloudflare" },
+    Target { key: "yt_web", host: "www.youtube.com", path: "/", min_bytes: PAGE_MIN_BYTES, group: "youtube" },
+    Target {
+        key: "yt_img",
+        host: "i.ytimg.com",
+        path: "/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        min_bytes: PAGE_MIN_BYTES,
+        group: "youtube",
+    },
+    Target { key: "dc_main", host: "discord.com", path: "/", min_bytes: PAGE_MIN_BYTES, group: "discord" },
+    Target {
+        key: "dc_gateway",
+        host: "discord.com",
+        path: "/api/v10/gateway",
+        min_bytes: 16,
+        group: "discord",
+    },
+    Target {
+        key: "dc_cdn",
+        host: "cdn.discordapp.com",
+        path: "/embed/avatars/0.png",
+        min_bytes: PAGE_MIN_BYTES,
+        group: "discord",
+    },
+    Target {
+        key: "google",
+        host: "www.google.com",
+        path: "/",
+        min_bytes: PAGE_MIN_BYTES,
+        group: "google",
+    },
+    Target { key: "cf", host: "www.cloudflare.com", path: "/", min_bytes: PAGE_MIN_BYTES, group: "cloudflare" },
 ];
 
-/// YouTube watch page used to obtain a real `videoplayback` URL.
-const WATCH_URL: &str =
-    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&bpctr=9999999999&has_verified=1&hl=en";
+/// YouTube's InnerTube player API. The Android-VR client is still served
+/// plain, unsigned media URLs; the web client's URLs now need a BotGuard token
+/// and answer `403` when fetched directly.
+const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player";
+const PLAYER_KEY: &str = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
+const PLAYER_VERSION: &str = "1.60.19";
+const PLAYER_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.60.19 \
+     (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip";
+/// Short, stable, not age-restricted.
+const VIDEO_ID: &str = "dQw4w9WgXcQ";
 /// Host used for the UDP/443 test. DPI drops QUIC by SNI, so a completed
 /// handshake means QUIC is not filtered.
 const QUIC_HOST: &str = "www.youtube.com";
@@ -54,6 +91,10 @@ pub struct Probe {
     /// Bytes actually received (pages and video segments).
     #[serde(default)]
     pub bytes: Option<u64>,
+    /// The probe could not be judged: YouTube refused the request itself, so
+    /// neither a pass nor a failure would be honest.
+    #[serde(default)]
+    pub skipped: bool,
     pub error: Option<String>,
 }
 
@@ -142,6 +183,8 @@ async fn probe_page(
     client: &reqwest::Client,
     key: String,
     host: String,
+    path: &str,
+    min_bytes: u64,
     group: &str,
 ) -> Probe {
     let started = Instant::now();
@@ -154,10 +197,11 @@ async fn probe_page(
         ms: None,
         status: None,
         bytes: None,
+        skipped: false,
         error: None,
     };
 
-    let url = format!("https://{host}/");
+    let url = format!("https://{host}{path}");
     let resp = client
         .get(&url)
         .header(reqwest::header::RANGE, "bytes=0-65535")
@@ -177,7 +221,7 @@ async fn probe_page(
                 Ok(bytes) => {
                     probe.ms = Some(elapsed_ms(started));
                     probe.bytes = Some(bytes);
-                    probe.ok = bytes >= PAGE_MIN_BYTES;
+                    probe.ok = bytes >= min_bytes;
                     if !probe.ok {
                         probe.error = Some(format!("получено {bytes} байт"));
                     }
@@ -201,6 +245,8 @@ pub async fn probe_one(client: &reqwest::Client, target: &Target) -> Probe {
         client,
         target.key.to_string(),
         target.host.to_string(),
+        target.path,
+        target.min_bytes,
         target.group,
     )
     .await
@@ -213,9 +259,11 @@ async fn probe_pages(client: &reqwest::Client) -> Vec<Probe> {
         let client = client.clone();
         let key = target.key.to_string();
         let host = target.host.to_string();
+        let path = target.path.to_string();
+        let min_bytes = target.min_bytes;
         let group = target.group.to_string();
         tasks.push(tokio::spawn(async move {
-            probe_page(&client, key, host, &group).await
+            probe_page(&client, key, host, &path, min_bytes, &group).await
         }));
     }
     let mut probes = Vec::with_capacity(tasks.len());
@@ -237,9 +285,11 @@ async fn probe_keys(client: &reqwest::Client, keys: &[&str]) -> Vec<Probe> {
         let client = client.clone();
         let key = target.key.to_string();
         let host = target.host.to_string();
+        let path = target.path.to_string();
+        let min_bytes = target.min_bytes;
         let group = target.group.to_string();
         tasks.push(tokio::spawn(async move {
-            probe_page(&client, key, host, &group).await
+            probe_page(&client, key, host, &path, min_bytes, &group).await
         }));
     }
     let mut probes = Vec::with_capacity(tasks.len());
@@ -251,32 +301,91 @@ async fn probe_keys(client: &reqwest::Client, keys: &[&str]) -> Vec<Probe> {
     probes
 }
 
-/// Extracts the first plain `videoplayback` URL from the watch page HTML.
-/// JSON escapes slashes (`googlevideo.com\/videoplayback`), and URLs inside
-/// `signatureCipher` are percent-encoded, so those are skipped.
-fn extract_video_url(html: &str) -> Option<String> {
-    let marker = "videoplayback";
-    let mut from = 0usize;
-    while let Some(rel) = html[from..].find(marker) {
-        let idx = from + rel;
-        let start = html[..idx].rfind('"')? + 1;
-        let end = idx + html[idx..].find('"')?;
-        if start < end {
-            let raw = &html[start..end];
-            if raw.starts_with("https:") && raw.contains("googlevideo.com") {
-                let url = raw
-                    .replace("\\/", "/")
-                    .replace("\\u0026", "&")
-                    .replace("\\u003d", "=")
-                    .replace("\\u0025", "%");
-                if url.starts_with("https://") {
-                    return Some(url);
-                }
+enum VideoLookup {
+    /// A plain media URL that can be fetched with a range request.
+    Found(String),
+    /// YouTube itself refused the client — not a network failure.
+    Refused(String),
+    /// The request never completed: DNS, TCP or TLS failed.
+    Failed(String),
+}
+
+/// Asks the InnerTube player API for a plain `googlevideo` URL of the test
+/// video. Formats whose `url` is missing are ciphered and therefore unusable.
+async fn video_url(client: &reqwest::Client) -> VideoLookup {
+    let body = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "ANDROID_VR",
+                "clientVersion": PLAYER_VERSION,
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12",
+                "androidSdkVersion": 32,
+                "hl": "en",
+                "gl": "US",
             }
-        }
-        from = idx + marker.len();
+        },
+        "videoId": VIDEO_ID,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+
+    let resp = client
+        .post(PLAYER_URL)
+        .query(&[("key", PLAYER_KEY)])
+        .header(reqwest::header::USER_AGENT, PLAYER_UA)
+        .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+        .header("X-Youtube-Client-Name", "28")
+        .header("X-Youtube-Client-Version", PLAYER_VERSION)
+        .header("X-Goog-Api-Format-Version", "1")
+        .timeout(Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await;
+
+    let resp = match resp {
+        Ok(resp) => resp,
+        Err(err) => return VideoLookup::Failed(short_error(&err)),
+    };
+    if !resp.status().is_success() {
+        return VideoLookup::Refused(format!("YouTube API: HTTP {}", resp.status().as_u16()));
     }
-    None
+    let value: serde_json::Value = match resp.json().await {
+        Ok(value) => value,
+        Err(err) => return VideoLookup::Refused(format!("ответ YouTube: {}", short_error(&err))),
+    };
+    if value.pointer("/playabilityStatus/status").and_then(|v| v.as_str()) != Some("OK") {
+        let reason = value
+            .pointer("/playabilityStatus/reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("видео недоступно");
+        return VideoLookup::Refused(reason.to_string());
+    }
+    match pick_video_url(&value) {
+        Some(url) => VideoLookup::Found(url),
+        None => VideoLookup::Refused("YouTube не отдал ссылку на поток".to_string()),
+    }
+}
+
+/// First playable `video/*` format with a direct URL.
+fn pick_video_url(player: &serde_json::Value) -> Option<String> {
+    let formats = player.pointer("/streamingData/adaptiveFormats")?.as_array()?;
+    formats
+        .iter()
+        .filter(|format| {
+            format
+                .get("mimeType")
+                .and_then(|v| v.as_str())
+                .is_some_and(|mime| mime.starts_with("video/"))
+        })
+        .find_map(|format| format.get("url")?.as_str().map(str::to_string))
+        .or_else(|| {
+            formats
+                .iter()
+                .find_map(|format| format.get("url")?.as_str().map(str::to_string))
+        })
 }
 
 /// Downloads the first chunk of a real YouTube video segment. A strategy that
@@ -292,37 +401,22 @@ pub async fn probe_video(client: &reqwest::Client) -> Probe {
         ms: None,
         status: None,
         bytes: None,
+        skipped: false,
         error: None,
     };
 
-    let page = client
-        .get(WATCH_URL)
-        .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-    let html = match page {
-        Ok(resp) if resp.status().is_success() => match resp.text().await {
-            Ok(text) => text,
-            Err(err) => {
-                probe.error = Some(short_error(&err));
-                return probe;
-            }
-        },
-        Ok(resp) => {
-            probe.status = Some(resp.status().as_u16());
-            probe.error = Some(format!("страница YouTube: HTTP {}", resp.status().as_u16()));
+    let url = match video_url(client).await {
+        VideoLookup::Found(url) => url,
+        VideoLookup::Refused(reason) => {
+            probe.skipped = true;
+            probe.ms = Some(elapsed_ms(started));
+            probe.error = Some(reason);
             return probe;
         }
-        Err(err) => {
-            probe.error = Some(short_error(&err));
+        VideoLookup::Failed(err) => {
+            probe.error = Some(err);
             return probe;
         }
-    };
-
-    let Some(url) = extract_video_url(&html) else {
-        probe.error = Some("страница YouTube не отдала ссылку на видео".to_string());
-        return probe;
     };
 
     let segment = client
@@ -337,6 +431,17 @@ pub async fn probe_video(client: &reqwest::Client) -> Probe {
         Ok(resp) => {
             let status = resp.status();
             probe.status = Some(status.as_u16());
+            if status == reqwest::StatusCode::FORBIDDEN
+                || status == reqwest::StatusCode::UNAUTHORIZED
+                || status == reqwest::StatusCode::GONE
+            {
+                // The media server rejected the URL itself, so the result says
+                // nothing about the bypass.
+                probe.skipped = true;
+                probe.ms = Some(elapsed_ms(started));
+                probe.error = Some(format!("видео: HTTP {} (ссылка отклонена)", status.as_u16()));
+                return probe;
+            }
             if !status.is_success() {
                 probe.ms = Some(elapsed_ms(started));
                 probe.error = Some(format!("видео: HTTP {}", status.as_u16()));
@@ -423,6 +528,7 @@ pub async fn probe_quic(host: &str) -> Probe {
         ms: None,
         status: None,
         bytes: None,
+        skipped: false,
         error: None,
     };
     match tokio::time::timeout(Duration::from_secs(6), quic_handshake(host)).await {
@@ -482,7 +588,15 @@ pub async fn probe_custom(client: &reqwest::Client, sites: &[String]) -> Vec<Pro
         if probes.iter().any(|p| p.host == host) {
             continue;
         }
-        let probe = probe_page(client, format!("custom:{host}"), host, "custom").await;
+        let probe = probe_page(
+            client,
+            format!("custom:{host}"),
+            host,
+            "/",
+            PAGE_MIN_BYTES,
+            "custom",
+        )
+        .await;
         probes.push(probe);
     }
     probes
@@ -565,6 +679,14 @@ pub fn summarize(probes: &[Probe]) -> ProbeSummary {
             quic_ok = Some(probe.ok);
             continue;
         }
+        // Unverifiable probes (YouTube refused the request) are reported but
+        // never counted as a pass or a failure.
+        if probe.skipped {
+            if probe.kind == "video" {
+                video_ok = None;
+            }
+            continue;
+        }
         total += 1;
         if probe.ok {
             ok += 1;
@@ -609,7 +731,10 @@ pub fn summarize(probes: &[Probe]) -> ProbeSummary {
 fn score_of(probes: &[Probe]) -> f64 {
     let mut weight = 0.0;
     let mut gained = 0.0;
-    for probe in probes.iter().filter(|p| p.kind != "quic") {
+    for probe in probes
+        .iter()
+        .filter(|p| p.kind != "quic" && !p.skipped)
+    {
         let probe_weight = if probe.kind == "video" {
             3.0
         } else if probe.group == "custom" {
@@ -628,7 +753,7 @@ fn score_of(probes: &[Probe]) -> f64 {
     let success = gained / weight;
     let latency = match probes
         .iter()
-        .filter(|p| p.kind != "quic")
+        .filter(|p| p.kind != "quic" && !p.skipped)
         .filter_map(|p| p.ms)
         .collect::<Vec<u64>>()
         .as_slice()
@@ -657,6 +782,7 @@ fn video_state(result: &TuneResult) -> Option<bool> {
         .probes
         .iter()
         .find(|p| p.kind == "video")
+        .filter(|p| !p.skipped)
         .map(|p| p.ok)
 }
 
@@ -819,13 +945,16 @@ pub async fn run(
                 }))
                 .await;
             if started.is_err() {
-                confirmed = Some(false);
                 continue;
             }
             tokio::time::sleep(Duration::from_millis(1400)).await;
             let video = probe_video(&http).await;
             let _ = client.call(serde_json::json!({ "cmd": "stop" })).await;
             tokio::time::sleep(Duration::from_millis(250)).await;
+            if video.skipped {
+                // YouTube refused the request, so a retry proves nothing.
+                break;
+            }
             confirmed = Some(video.ok);
             if video.ok {
                 best = Some(id);
@@ -897,22 +1026,45 @@ mod tests {
             ms: Some(100),
             status: Some(200),
             bytes: Some(2048),
+            skipped: false,
             error: None,
         }
     }
 
     #[test]
-    fn extracts_escaped_video_url() {
-        let html = r#"x"url":"https:\/\/rr1---sn-a.googlevideo.com\/videoplayback?expire=1\u0026ei=abc","y"#;
-        let url = extract_video_url(html).expect("url");
-        assert!(url.starts_with("https://rr1---sn-a.googlevideo.com/videoplayback"));
-        assert!(url.contains("&ei=abc"));
+    fn picks_plain_video_format() {
+        let player = serde_json::json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "mimeType": "audio/webm", "url": "https://x/audio" },
+                    { "mimeType": "video/mp4", "url": "https://x/video" },
+                ]
+            }
+        });
+        assert_eq!(pick_video_url(&player).as_deref(), Some("https://x/video"));
     }
 
     #[test]
-    fn ignores_signature_cipher() {
-        let html = r#"{"signatureCipher":"s=abc&url=https%3A%2F%2Frr1---sn-a.googlevideo.com%2Fvideoplayback%3Fx"}"#;
-        assert!(extract_video_url(html).is_none());
+    fn ciphered_formats_are_refused() {
+        let player = serde_json::json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "mimeType": "video/mp4", "signatureCipher": "s=abc&url=x" },
+                ]
+            }
+        });
+        assert!(pick_video_url(&player).is_none());
+    }
+
+    #[test]
+    fn skipped_video_does_not_change_totals() {
+        let mut video = probe("video", "video", false);
+        video.skipped = true;
+        let probes = vec![probe("page", "youtube", true), video];
+        let summary = summarize(&probes);
+        assert_eq!((summary.ok, summary.total), (1, 1));
+        assert_eq!(summary.video_ok, None);
+        assert_eq!(score_of(&probes), score_of(&probes[..1]));
     }
 
     #[test]
@@ -958,8 +1110,14 @@ mod tests {
         let probes = probe_all(&client).await;
         for probe in &probes {
             println!(
-                "{:<6} {:<26} ok={:<5} status={:?} bytes={:?} err={:?}",
-                probe.kind, probe.host, probe.ok, probe.status, probe.bytes, probe.error
+                "{:<6} {:<26} ok={:<5} skip={:<5} status={:?} bytes={:?} err={:?}",
+                probe.kind,
+                probe.host,
+                probe.ok,
+                probe.skipped,
+                probe.status,
+                probe.bytes,
+                probe.error
             );
         }
         let summary = summarize(&probes);

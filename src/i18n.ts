@@ -105,6 +105,7 @@ const ru = {
     tested: "Оценка {score} · сайтов {ok}/{total}",
     videoLoaded: "видео грузится",
     videoDead: "видео не грузится",
+    videoUnchecked: "видео не проверено",
     exportBat: "Сохранить .bat",
     exported: "Копия .bat сохранена",
     imported: "Импортировано: {n}",
@@ -151,6 +152,7 @@ const ru = {
     confirm: "Проверяем лучшую стратегию ещё раз…",
     confirmed: "Подтверждено повторной проверкой",
     unconfirmed: "Повторная проверка не удалась",
+    videoUnverified: "не проверено",
     duration: "заняло",
     allFailed:
       "Ни одна стратегия не дала результата. Проверьте диагностику: возможно, мешает другой обходчик или провайдер использует другую блокировку.",
@@ -333,6 +335,20 @@ const ru = {
     killWinws: "Остановить и удалить winws.exe",
     killWinwsHint:
       "Принудительно завершает все процессы winws.exe и удаляет службу Windows. Помогает, если обход завис или не выключается.",
+    removeEngine: "Удалить движок",
+    removeEngineHint:
+      "Удаляет оба движка (zapret и zapret2), резервные копии отката и временные файлы. Ваши списки доменов сохраняются.",
+    removeDriver: "Удалить драйвер WinDivert",
+    removeDriverHint:
+      "Снимает службу драйвера WinDivert из системы. При следующем запуске обхода драйвер установится заново.",
+    clearTraces: "Очистить логи и следы",
+    clearTracesHint:
+      "Удаляет журналы, временные файлы и сохранённый отчёт автоподбора. Настройки и списки не затрагиваются.",
+    removeEngineConfirm:
+      "Удалить движок полностью? Понадобится повторная установка, но ваши списки доменов сохранятся.",
+    removeEngineDone: "Движок удалён",
+    removeDriverDone: "Драйвер WinDivert удалён",
+    tracesDone: "Логи и временные файлы очищены",
     hosts: "Файл hosts",
     hostsHint:
       "Правка системного файла hosts. Перед каждым сохранением создаётся резервная копия.",
@@ -641,6 +657,7 @@ const en: Dict = {
     tested: "Score {score} · sites {ok}/{total}",
     videoLoaded: "video loads",
     videoDead: "video fails",
+    videoUnchecked: "video not checked",
     exportBat: "Save .bat",
     exported: ".bat copy saved",
     imported: "Imported: {n}",
@@ -687,6 +704,7 @@ const en: Dict = {
     confirm: "Re-checking the best strategy…",
     confirmed: "Confirmed by a second run",
     unconfirmed: "Second run failed",
+    videoUnverified: "not checked",
     duration: "took",
     allFailed:
       "No strategy worked. Run diagnostics: another bypass tool may be interfering, or your ISP blocks differently.",
@@ -868,6 +886,20 @@ const en: Dict = {
     killWinws: "Stop and remove winws.exe",
     killWinwsHint:
       "Force-terminates every winws.exe process and removes the Windows service. Helps when the bypass hangs or won't stop.",
+    removeEngine: "Remove engine",
+    removeEngineHint:
+      "Deletes both engines (zapret and zapret2), rollback backups and temporary files. Your domain lists are kept.",
+    removeDriver: "Remove WinDivert driver",
+    removeDriverHint:
+      "Unregisters the WinDivert driver service. The next bypass start installs a fresh driver automatically.",
+    clearTraces: "Clear logs and traces",
+    clearTracesHint:
+      "Deletes logs, temporary files and the saved auto-tune report. Settings and lists are untouched.",
+    removeEngineConfirm:
+      "Remove the engine completely? You will need to install it again, but your domain lists are kept.",
+    removeEngineDone: "Engine removed",
+    removeDriverDone: "WinDivert driver removed",
+    tracesDone: "Logs and temporary files cleared",
     hosts: "hosts file",
     hostsHint:
       "Edit the system hosts file. A backup is created before every save.",

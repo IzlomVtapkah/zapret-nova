@@ -67,12 +67,15 @@ export function StrategiesView({ snap, t, applying, onApply, onToast, onRefresh 
         onToast("err", res.error);
       } else {
         const video = res.summary.videoOk;
+        const skipped = res.probes.some((p) => p.kind === "video" && p.skipped);
         const suffix =
           video === false
             ? ` · ${t.strategies.videoDead}`
             : video === true
               ? ` · ${t.strategies.videoLoaded}`
-              : "";
+              : skipped
+                ? ` · ${t.strategies.videoUnchecked}`
+                : "";
         onToast(
           video === false ? "err" : "ok",
           t.strategies.tested

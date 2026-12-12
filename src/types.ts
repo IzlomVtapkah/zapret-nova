@@ -148,6 +148,7 @@ export interface Probe {
   ms: number | null;
   status: number | null;
   bytes: number | null;
+  skipped: boolean;
   error: string | null;
 }
 

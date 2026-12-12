@@ -59,6 +59,9 @@ function ScoreRow({
   onApply: (id: string) => void;
   applying: string | null;
 }) {
+  const videoProbe = result.probes.find((p) => p.kind === "video");
+  const videoSkipped = videoProbe?.skipped === true;
+  const videoError = videoProbe?.error ?? null;
   return (
     <div className={`result${best ? " best" : ""}`}>
       <div className="rank">{rank}</div>
@@ -96,15 +99,20 @@ function ScoreRow({
               QUIC: {result.summary.quicOk ? t.tune.quicOk : t.tune.quicBlocked}
             </Pill>
           )}
+          {videoSkipped && (
+            <Pill kind="warn" title={videoError ?? undefined}>
+              {t.tune.video}: {t.tune.videoUnverified}
+            </Pill>
+          )}
         </div>
       </div>
       <div className="dots">
         {result.probes.map((p) => (
           <i
             key={p.key}
-            className={`${p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"}${
-              p.kind === "video" ? " wide" : ""
-            }`}
+            className={`${
+              p.skipped ? "skip" : p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"
+            }${p.kind === "video" ? " wide" : ""}`}
             title={`${p.kind === "video" ? `${t.tune.video}: ` : p.kind === "quic" ? "QUIC: " : ""}${
               p.host
             }${p.ms != null ? ` · ${p.ms} ${t.common.ms}` : ""}${

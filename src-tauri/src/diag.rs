@@ -511,10 +511,11 @@ pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
     let custom_count = custom.len();
     probes.extend(custom);
     let summary = autotune::summarize(&probes);
-    let level = if summary.ok == summary.total {
-        "ok"
-    } else if summary.ok == 0 {
+    let video_skipped = probes.iter().any(|p| p.kind == "video" && p.skipped);
+    let level = if summary.ok == 0 {
         "error"
+    } else if summary.ok == summary.total && !video_skipped {
+        "ok"
     } else {
         "warn"
     };

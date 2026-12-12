@@ -201,14 +201,24 @@ export function StatusView({
             <div className="quick-list">
               {quick.probes.map((p) => (
                 <div className="quick-row" key={p.key} title={p.error ?? undefined}>
-                  <span className={`dot ${p.ok ? "ok" : p.kind === "quic" ? "warn" : "err"}`} />
+                  <span
+                    className={`dot ${
+                      p.skipped ? "warn" : p.ok ? "ok" : p.kind === "quic" ? "warn" : "err"
+                    }`}
+                  />
                   <span className="quick-host">
                     {p.kind === "video" ? `${t.tune.video} · ` : ""}
                     {p.host}
                     {p.kind === "quic" ? " (QUIC)" : ""}
                   </span>
                   <span className="quick-ms mono">
-                    {p.ok && p.ms != null ? `${p.ms} ms` : p.ok ? "ok" : "fail"}
+                    {p.skipped
+                      ? "—"
+                      : p.ok && p.ms != null
+                        ? `${p.ms} ms`
+                        : p.ok
+                          ? "ok"
+                          : "fail"}
                   </span>
                 </div>
               ))}

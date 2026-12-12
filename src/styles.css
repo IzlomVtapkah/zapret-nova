@@ -917,6 +917,10 @@ textarea.input {
 .dots i.warn {
   background: var(--warn);
 }
+.dots i.skip {
+  background: transparent;
+  border: 1.5px solid var(--warn);
+}
 .dots i.wide {
   width: 14px;
   border-radius: 4px;
