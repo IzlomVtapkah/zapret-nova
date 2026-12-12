@@ -882,6 +882,16 @@ textarea.input {
   margin-top: 4px;
   font-family: var(--mono);
 }
+.probe-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.probe-groups .pill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
 .result-score {
   text-align: right;
   font-weight: 700;
@@ -903,6 +913,13 @@ textarea.input {
 }
 .dots i.fail {
   background: var(--err);
+}
+.dots i.warn {
+  background: var(--warn);
+}
+.dots i.wide {
+  width: 14px;
+  border-radius: 4px;
 }
 
 /* ---------------- Diagnostics ---------------- */
@@ -984,6 +1001,13 @@ textarea.input {
 }
 :root[data-theme="light"] .probe.fail {
   color: #b91c1c;
+}
+.probe.warn {
+  border-color: rgba(251, 191, 36, 0.3);
+  color: #fcd34d;
+}
+:root[data-theme="light"] .probe.warn {
+  color: #b45309;
 }
 
 /* ---------------- Logs ---------------- */

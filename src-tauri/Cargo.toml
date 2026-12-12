@@ -1,6 +1,6 @@
 [package]
 name = "zapret-nova"
-version = "0.4.4"
+version = "0.4.5"
 description = "Zapret Nova - a fast, modern DPI-bypass manager"
 authors = ["sanya"]
 edition = "2024"
@@ -23,6 +23,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "process", "sync", "fs"] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+webpki-roots = "1"
 
 [profile.release]
 codegen-units = 1

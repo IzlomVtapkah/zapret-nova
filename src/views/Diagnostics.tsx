@@ -48,6 +48,13 @@ function detail(id: string, data: Record<string, any>, t: Dict): string {
       return data.enabled ? (data.server ?? t.common.yes) : t.common.no;
     case "dns":
       return data.enabled ? t.common.yes : t.common.no;
+    case "dnsIntegrity":
+      if (data.spoofed) return t.diag.hints.dnsSpoofed;
+      return Array.isArray(data.system) && data.system.length
+        ? data.system.slice(0, 2).join(", ")
+        : t.common.unknown;
+    case "captive":
+      return data.page ? String(data.page) : t.diag.noIssues;
     case "vpn":
       return data.items?.length ? data.items.join(", ") : t.diag.noIssues;
     case "path":
@@ -91,6 +98,13 @@ function hint(id: string, data: Record<string, any>, t: Dict): string | null {
       return data.enabled ? t.diag.hints.proxyOn : null;
     case "dns":
       return data.enabled ? null : t.diag.hints.dnsOff;
+    case "dnsIntegrity":
+      if (data.spoofed) return t.diag.hints.dnsSpoofed;
+      return Array.isArray(data.system) && data.system.length
+        ? null
+        : t.diag.hints.noDns;
+    case "captive":
+      return data.page ? t.diag.hints.captivePortal : null;
     case "vpn":
       return data.items?.length ? t.diag.hints.vpnOn : null;
     case "path":
@@ -168,10 +182,18 @@ export function DiagnosticsView({ t, checks, running, onRun, onToast }: Props) {
                 {c.id === "connectivity" && Array.isArray(c.data.probes) && (
                   <div className="probe-grid">
                     {c.data.probes.map((p: any) => (
-                      <span key={p.key} className={`probe ${p.ok ? "ok" : "fail"}`}>
+                      <span
+                        key={p.key}
+                        className={`probe ${p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"}`}
+                        title={p.error ?? undefined}
+                      >
                         {p.group === "custom" ? "★ " : ""}
+                        {p.kind === "video" ? `${t.tune.video}: ` : ""}
                         {p.host}
-                        {p.ok ? ` · ${p.ms} ${t.common.ms}` : ` · ${p.error ?? "fail"}`}
+                        {p.kind === "quic" ? " (QUIC)" : ""}
+                        {p.ok
+                          ? ` · ${p.ms} ${t.common.ms}${p.bytes ? ` · ${Math.round(p.bytes / 1024)} KB` : ""}`
+                          : ` · ${p.error ?? "fail"}`}
                       </span>
                     ))}
                   </div>

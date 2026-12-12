@@ -117,6 +117,7 @@ export interface ApplyOutcome {
   runtime: Runtime;
   reachable: boolean;
   reverted: boolean;
+  videoOk: boolean | null;
 }
 
 export interface Snapshot {
@@ -142,16 +143,27 @@ export interface Probe {
   key: string;
   host: string;
   group: string;
+  kind: string;
   ok: boolean;
   ms: number | null;
   status: number | null;
+  bytes: number | null;
   error: string | null;
+}
+
+export interface GroupSummary {
+  group: string;
+  ok: number;
+  total: number;
 }
 
 export interface ProbeSummary {
   ok: number;
   total: number;
   avgMs: number | null;
+  groups: GroupSummary[];
+  videoOk: boolean | null;
+  quicOk: boolean | null;
 }
 
 export interface QuickCheck {
@@ -175,6 +187,7 @@ export interface TuneReport {
   results: TuneResult[];
   best: string | null;
   cancelled: boolean;
+  confirmed?: boolean | null;
 }
 
 export interface DiagCheck {

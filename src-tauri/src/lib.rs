@@ -669,6 +669,8 @@ struct ApplyOutcome {
     runtime: Runtime,
     reachable: bool,
     reverted: bool,
+    /// Whether a real YouTube segment loaded through the new strategy.
+    video_ok: Option<bool>,
 }
 
 /// Applies a strategy, verifies connectivity within `check_secs` (default 15)
@@ -710,10 +712,21 @@ async fn apply_strategy_safe(
         }
 
         if reachable {
+            let http = autotune::http_probe_client();
+            let video_ok = match tokio::time::timeout(
+                Duration::from_secs(12),
+                autotune::probe_video(&http),
+            )
+            .await
+            {
+                Ok(probe) => Some(probe.ok),
+                Err(_) => Some(false),
+            };
             return Ok(ApplyOutcome {
                 runtime: rt,
                 reachable: true,
                 reverted: false,
+                video_ok,
             });
         }
 
@@ -724,6 +737,7 @@ async fn apply_strategy_safe(
                 runtime: runtime_now(&state).await,
                 reachable: false,
                 reverted: true,
+                video_ok: None,
             })
         } else {
             let _ = stop_impl(&app).await;
@@ -736,6 +750,7 @@ async fn apply_strategy_safe(
                 runtime: runtime_now(&state).await,
                 reachable: false,
                 reverted: false,
+                video_ok: None,
             })
         }
     }
@@ -828,6 +843,7 @@ async fn tune_now(app: &AppHandle, ids: Vec<String>) -> Result<TuneReport, Strin
     let strategies = strategies_for(&cfg);
     let (exe, cwd) = autotune::winws_paths(&cfg.engine).ok_or("Движок не установлен")?;
 
+    let confirm = ids.is_empty();
     let result = autotune::run(
         app.clone(),
         state.cancel.clone(),
@@ -838,6 +854,7 @@ async fn tune_now(app: &AppHandle, ids: Vec<String>) -> Result<TuneReport, Strin
         SERVICE_NAME.to_string(),
         cfg.custom_sites.clone(),
         cfg.tune_custom_only,
+        confirm,
     )
     .await;
 
@@ -1388,6 +1405,7 @@ async fn test_strategy(
                 SERVICE_NAME.to_string(),
                 cfg.custom_sites.clone(),
                 cfg.tune_custom_only,
+                false,
             )
             .await
         }

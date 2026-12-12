@@ -4,7 +4,6 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::net::TcpStream;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -96,27 +95,37 @@ pub async fn current() -> Network {
     Network { ssid, subnet, label }
 }
 
-/// Endpoints that are commonly blocked by DPI. Any successful TCP connect
-/// means the tunnel/bypass is doing its job.
-const PROBES: &[(&str, u16)] = &[
-    ("discord.com", 443),
-    ("www.youtube.com", 443),
-    ("www.google.com", 443),
-    ("1.1.1.1", 443),
+/// Endpoints that DPI commonly breaks. A successful HTTPS request (status
+/// below 400) proves that DNS, TCP and the TLS handshake all survive, which a
+/// bare TCP connect does not: DPI resets many connections after the handshake.
+const PROBES: &[&str] = &[
+    "https://www.youtube.com/generate_204",
+    "https://discord.com/",
+    "https://www.google.com/generate_204",
+    "https://www.cloudflare.com/cdn-cgi/trace",
 ];
 
 pub async fn reachability() -> (usize, usize) {
     let total = PROBES.len();
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::limited(2))
+        .no_proxy()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZapretNova/0.5")
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return (0, total),
+    };
     let mut tasks = Vec::with_capacity(total);
-    for (host, port) in PROBES {
-        let host = host.to_string();
-        let port = *port;
+    for url in PROBES {
+        let client = client.clone();
         tasks.push(tokio::spawn(async move {
-            matches!(
-                tokio::time::timeout(Duration::from_secs(4), TcpStream::connect((host.as_str(), port)))
-                    .await,
-                Ok(Ok(_))
-            )
+            match client.get(*url).send().await {
+                Ok(resp) => resp.status().as_u16() < 400,
+                Err(_) => false,
+            }
         }));
     }
     let mut ok = 0usize;

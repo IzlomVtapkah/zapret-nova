@@ -103,6 +103,8 @@ const ru = {
     openFolder: "Папка стратегий",
     test: "Проверить",
     tested: "Оценка {score} · сайтов {ok}/{total}",
+    videoLoaded: "видео грузится",
+    videoDead: "видео не грузится",
     exportBat: "Сохранить .bat",
     exported: "Копия .bat сохранена",
     imported: "Импортировано: {n}",
@@ -121,7 +123,7 @@ const ru = {
   tune: {
     title: "Автоподбор стратегии",
     subtitle:
-      "Проверит каждую стратегию на реальных запросах к YouTube, Discord, Google и Cloudflare и покажет, какая работает лучше всего у вашего провайдера.",
+      "Проверит каждую стратегию на реальных страницах и видео YouTube, запросах к Discord, Google и Cloudflare и покажет, что действительно работает у вашего провайдера.",
     start: "Подобрать стратегию",
     cancel: "Остановить",
     baseline: "Без обхода",
@@ -142,6 +144,13 @@ const ru = {
     engine: "Движок для подбора",
     engineHint:
       "Стратегии проверяются для выбранного движка: классический winws (Flowseal) или zapret2 (winws2).",
+    video: "Видео",
+    quic: "QUIC",
+    quicOk: "не блокируется",
+    quicBlocked: "блокируется",
+    confirm: "Проверяем лучшую стратегию ещё раз…",
+    confirmed: "Подтверждено повторной проверкой",
+    unconfirmed: "Повторная проверка не удалась",
     duration: "заняло",
     allFailed:
       "Ни одна стратегия не дала результата. Проверьте диагностику: возможно, мешает другой обходчик или провайдер использует другую блокировку.",
@@ -164,6 +173,8 @@ const ru = {
       timestamps: "Метки времени TCP",
       proxy: "Системный прокси",
       dns: "Зашифрованный DNS",
+      dnsIntegrity: "DNS без подмены",
+      captive: "Перехват HTTP",
       conflicts: "Конфликты с другими обходчиками",
       vpn: "VPN и туннели",
       connectivity: "Доступность сайтов",
@@ -190,6 +201,11 @@ const ru = {
         "Включён системный прокси. Если он нерабочий, сайты не открываются — проверьте настройки прокси Windows.",
       dnsOff:
         "Шифрованный DNS не включён: провайдер может подменять ответы. Включите «Защиту DNS» в Windows 11.",
+      dnsSpoofed:
+        "Системный DNS отдаёт другие адреса, чем Cloudflare DoH: ответы подменяются. Включите шифрованный DNS или DoH.",
+      noDns: "Домен не резолвится через системный DNS — проверьте настройки сети.",
+      captivePortal:
+        "HTTP-запрос подменяется страницей провайдера (captive portal). Войдите в сеть или отключите перехват.",
       vpnOn: "Найдены VPN или туннели — они конфликтуют с обходом. Отключите их.",
       pathBad: "Путь содержит не-ASCII или OneDrive — движок может не запускаться.",
       notInstalled: "не установлен",
@@ -371,10 +387,11 @@ const ru = {
     okAll: "Всё открывается",
     partial: "Открывается не всё",
     failed: "Ничего не открывается",
-    hint: "Проверяет YouTube, Discord, Google и Cloudflare. Включите обход, чтобы результат был честным.",
+    hint: "Проверяет YouTube (страницы и видео), Discord, Google, Cloudflare и QUIC. Включите обход, чтобы результат был честным.",
     suggest: "Попробуйте другую стратегию или автоподбор.",
     pick: "Выбрать стратегию",
     when: "Только что",
+    videoFail: "Страницы открываются, а видео YouTube не грузится",
   },
   schedule: {
     title: "Расписание",
@@ -501,6 +518,8 @@ const ru = {
       "Стратегия не восстановила доступ к сайтам — возвращена предыдущая",
     strategyNoConn:
       "Стратегия применена, но сайты пока не отвечают — проверьте диагностику",
+    strategyNoVideo:
+      "Стратегия включена, но видео YouTube не грузится — попробуйте другую или автоподбор",
     hostsSaved: "hosts сохранён",
     hostsBackedUp: "Резервная копия создана",
     hostsRestored: "hosts восстановлен",
@@ -620,6 +639,8 @@ const en: Dict = {
     openFolder: "Strategies folder",
     test: "Test",
     tested: "Score {score} · sites {ok}/{total}",
+    videoLoaded: "video loads",
+    videoDead: "video fails",
     exportBat: "Save .bat",
     exported: ".bat copy saved",
     imported: "Imported: {n}",
@@ -638,7 +659,7 @@ const en: Dict = {
   tune: {
     title: "Strategy auto-tune",
     subtitle:
-      "Tests every strategy against real YouTube, Discord, Google and Cloudflare requests and ranks what actually works on your ISP.",
+      "Tests every strategy against real YouTube pages and video, Discord, Google and Cloudflare requests and ranks what actually works on your ISP.",
     start: "Find the best strategy",
     cancel: "Stop",
     baseline: "No bypass",
@@ -659,6 +680,13 @@ const en: Dict = {
     engine: "Engine to tune",
     engineHint:
       "Strategies are tested for the selected engine: classic winws (Flowseal) or zapret2 (winws2).",
+    video: "Video",
+    quic: "QUIC",
+    quicOk: "not blocked",
+    quicBlocked: "blocked",
+    confirm: "Re-checking the best strategy…",
+    confirmed: "Confirmed by a second run",
+    unconfirmed: "Second run failed",
     duration: "took",
     allFailed:
       "No strategy worked. Run diagnostics: another bypass tool may be interfering, or your ISP blocks differently.",
@@ -681,6 +709,8 @@ const en: Dict = {
       timestamps: "TCP timestamps",
       proxy: "System proxy",
       dns: "Encrypted DNS",
+      dnsIntegrity: "DNS integrity",
+      captive: "HTTP interception",
       conflicts: "Conflicts with other tools",
       vpn: "VPNs and tunnels",
       connectivity: "Site availability",
@@ -706,6 +736,11 @@ const en: Dict = {
       proxyOn:
         "A system proxy is enabled. If it is dead, no site opens — check the Windows proxy settings.",
       dnsOff: "Encrypted DNS is off: your ISP can still spoof answers. Enable DNS protection in Windows 11.",
+      dnsSpoofed:
+        "System DNS returns different addresses than Cloudflare DoH — answers are being spoofed. Enable encrypted DNS or DoH.",
+      noDns: "The domain does not resolve through system DNS — check the network settings.",
+      captivePortal:
+        "An HTTP request is replaced by the ISP page (captive portal). Sign in to the network or disable interception.",
       vpnOn: "VPNs or tunnels found — they conflict with the bypass. Turn them off.",
       pathBad: "The path contains non-ASCII or OneDrive — the engine may fail to start.",
       notInstalled: "not installed",
@@ -887,10 +922,11 @@ const en: Dict = {
     okAll: "Everything loads",
     partial: "Some sites fail",
     failed: "Nothing loads",
-    hint: "Probes YouTube, Discord, Google and Cloudflare. Turn the bypass on for an honest result.",
+    hint: "Probes YouTube (pages and video), Discord, Google, Cloudflare and QUIC. Turn the bypass on for an honest result.",
     suggest: "Try another strategy or the auto-tuner.",
     pick: "Pick a strategy",
     when: "Just now",
+    videoFail: "Pages load, but YouTube video does not",
   },
   schedule: {
     title: "Schedule",
@@ -1017,6 +1053,8 @@ const en: Dict = {
       "The strategy did not restore access — reverted to the previous one",
     strategyNoConn:
       "Strategy applied, but sites are not responding yet — check diagnostics",
+    strategyNoVideo:
+      "Strategy applied, but YouTube video does not load — try another one or run the auto-tuner",
     hostsSaved: "hosts saved",
     hostsBackedUp: "Backup created",
     hostsRestored: "hosts restored",

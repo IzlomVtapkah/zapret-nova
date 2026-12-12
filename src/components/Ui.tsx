@@ -30,13 +30,15 @@ export function Pill({
   kind,
   children,
   mono,
+  title,
 }: {
   kind?: "ok" | "warn" | "err" | "accent";
   children: ReactNode;
   mono?: boolean;
+  title?: string;
 }) {
   return (
-    <span className={`pill${kind ? ` ${kind}` : ""}${mono ? " mono" : ""}`}>
+    <span title={title} className={`pill${kind ? ` ${kind}` : ""}${mono ? " mono" : ""}`}>
       {children}
     </span>
   );

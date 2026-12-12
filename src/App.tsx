@@ -221,6 +221,9 @@ export default function App() {
             if (p.phase === "result" && p.result) {
               return { ...prev, partial: [...prev.partial, p.result] };
             }
+            if (p.phase === "confirm") {
+              return { ...prev, running: true, phase: "confirm", currentId: p.id ?? null };
+            }
             if (p.phase === "done") {
               return {
                 ...prev,
@@ -342,6 +345,8 @@ export default function App() {
         toast("err", t.toasts.strategyReverted);
       } else if (!outcome.reachable) {
         toast("err", t.toasts.strategyNoConn);
+      } else if (outcome.videoOk === false) {
+        toast("err", t.toasts.strategyNoVideo);
       } else {
         toast("ok", t.toasts.started);
       }

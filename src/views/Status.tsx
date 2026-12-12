@@ -177,7 +177,7 @@ export function StatusView({
               <span style={{ marginLeft: "auto" }}>
                 <Pill
                   kind={
-                    quick.summary.ok === quick.summary.total
+                    quick.summary.ok === quick.summary.total && quick.summary.videoOk !== false
                       ? "ok"
                       : quick.summary.ok === 0
                         ? "err"
@@ -200,19 +200,29 @@ export function StatusView({
           {quick ? (
             <div className="quick-list">
               {quick.probes.map((p) => (
-                <div className="quick-row" key={p.key}>
-                  <span className={`dot ${p.ok ? "ok" : "err"}`} />
-                  <span className="quick-host">{p.host}</span>
+                <div className="quick-row" key={p.key} title={p.error ?? undefined}>
+                  <span className={`dot ${p.ok ? "ok" : p.kind === "quic" ? "warn" : "err"}`} />
+                  <span className="quick-host">
+                    {p.kind === "video" ? `${t.tune.video} · ` : ""}
+                    {p.host}
+                    {p.kind === "quic" ? " (QUIC)" : ""}
+                  </span>
                   <span className="quick-ms mono">
-                    {p.ok && p.ms != null ? `${p.ms} ms` : "—"}
+                    {p.ok && p.ms != null ? `${p.ms} ms` : p.ok ? "ok" : "fail"}
                   </span>
                 </div>
               ))}
-              {quick.summary.ok < quick.summary.total ? (
+              {quick.summary.ok < quick.summary.total || quick.summary.videoOk === false ? (
                 <div className="banner warn" style={{ marginTop: 10 }}>
                   <Icon name="alert" size={16} />
                   <div style={{ flex: 1 }}>
-                    <b>{quick.summary.ok === 0 ? t.quick.failed : t.quick.partial}</b>
+                    <b>
+                      {quick.summary.videoOk === false
+                        ? t.quick.videoFail
+                        : quick.summary.ok === 0
+                          ? t.quick.failed
+                          : t.quick.partial}
+                    </b>
                     <div>{t.quick.suggest}</div>
                     <div className="banner-actions">
                       <button className="btn sm" onClick={() => onGo("strategies")}>

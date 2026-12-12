@@ -152,31 +152,45 @@ export function Onboarding({
               {quick && (
                 <div className="quick-list" style={{ marginTop: 4 }}>
                   {quick.probes.map((p) => (
-                    <div className="quick-row" key={p.key}>
-                      <span className={`dot ${p.ok ? "ok" : "err"}`} />
-                      <span className="quick-host">{p.host}</span>
+                    <div className="quick-row" key={p.key} title={p.error ?? undefined}>
+                      <span className={`dot ${p.ok ? "ok" : p.kind === "quic" ? "warn" : "err"}`} />
+                      <span className="quick-host">
+                        {p.kind === "video" ? `${t.tune.video} · ` : ""}
+                        {p.host}
+                        {p.kind === "quic" ? " (QUIC)" : ""}
+                      </span>
                       <span className="quick-ms mono">
-                        {p.ok && p.ms != null ? `${p.ms} ms` : "—"}
+                        {p.ok && p.ms != null ? `${p.ms} ms` : p.ok ? "ok" : "fail"}
                       </span>
                     </div>
                   ))}
                   <div
                     className={`banner ${
-                      quick.summary.ok === quick.summary.total ? "info" : "warn"
+                      quick.summary.ok === quick.summary.total &&
+                      quick.summary.videoOk !== false
+                        ? "info"
+                        : "warn"
                     }`}
                     style={{ marginTop: 10 }}
                   >
                     <Icon
-                      name={quick.summary.ok === quick.summary.total ? "check" : "alert"}
+                      name={
+                        quick.summary.ok === quick.summary.total &&
+                        quick.summary.videoOk !== false
+                          ? "check"
+                          : "alert"
+                      }
                       size={16}
                     />
                     <div>
                       <b>
-                        {quick.summary.ok === quick.summary.total
-                          ? t.quick.okAll
-                          : quick.summary.ok === 0
-                            ? t.quick.failed
-                            : t.quick.partial}
+                        {quick.summary.videoOk === false
+                          ? t.quick.videoFail
+                          : quick.summary.ok === quick.summary.total
+                            ? t.quick.okAll
+                            : quick.summary.ok === 0
+                              ? t.quick.failed
+                              : t.quick.partial}
                       </b>
                       {quick.summary.ok < quick.summary.total && <div>{t.quick.suggest}</div>}
                     </div>

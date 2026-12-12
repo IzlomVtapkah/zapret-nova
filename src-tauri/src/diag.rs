@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::time::Duration;
 use tokio::process::Command;
 
 use crate::autotune;
@@ -6,6 +7,62 @@ use crate::config::SERVICE_NAME;
 use crate::paths;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Resolves a host through the system DNS (what the browser uses).
+async fn system_addrs(host: &str) -> Vec<String> {
+    let host = host.to_string();
+    tokio::task::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        (host.as_str(), 443u16)
+            .to_socket_addrs()
+            .map(|addrs| addrs.map(|addr| addr.ip().to_string()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Resolves a host through Cloudflare DoH, which the ISP cannot rewrite.
+async fn doh_addrs(client: &reqwest::Client, host: &str) -> Option<Vec<String>> {
+    let url = format!("https://cloudflare-dns.com/dns-query?name={host}&type=A");
+    let resp = client
+        .get(url)
+        .header("accept", "application/dns-json")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let value: serde_json::Value = resp.json().await.ok()?;
+    let answers = value.get("Answer")?.as_array()?;
+    Some(
+        answers
+            .iter()
+            .filter_map(|answer| answer.get("data")?.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// Returns the page text when HTTP is hijacked by a captive portal.
+async fn captive_portal(client: &reqwest::Client) -> Option<String> {
+    let resp = client
+        .get("http://www.msftconnecttest.com/connecttest.txt")
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    if body.trim_start().starts_with("Microsoft Connect Test") {
+        None
+    } else {
+        Some(body.trim().chars().take(120).collect())
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -377,6 +434,42 @@ pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
         serde_json::json!({ "enabled": doh_on }),
     ));
 
+    let http = autotune::http_probe_client();
+
+    // 9b. DNS integrity: a poisoned answer cannot be fixed by packet tricks.
+    let system_dns = system_addrs("www.youtube.com").await;
+    let doh_dns = doh_addrs(&http, "www.youtube.com").await;
+    let dns_spoofed = match &doh_dns {
+        Some(doh) if !doh.is_empty() && !system_dns.is_empty() => {
+            system_dns.iter().all(|ip| !doh.contains(ip))
+        }
+        _ => false,
+    };
+    let dns_level = if system_dns.is_empty() {
+        "error"
+    } else if dns_spoofed {
+        "warn"
+    } else {
+        "ok"
+    };
+    checks.push(check(
+        "dnsIntegrity",
+        dns_level,
+        serde_json::json!({
+            "system": system_dns,
+            "doh": doh_dns,
+            "spoofed": dns_spoofed,
+        }),
+    ));
+
+    // 9c. Captive portal / HTTP interception.
+    let captive = captive_portal(&http).await;
+    checks.push(check(
+        "captive",
+        if captive.is_some() { "warn" } else { "ok" },
+        serde_json::json!({ "page": captive }),
+    ));
+
     // 6. Competing tools
     let conflicts = detect_conflicts().await;
     checks.push(check(
@@ -413,7 +506,6 @@ pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
     ));
 
     // 7. Live connectivity
-    let http = autotune::http_probe_client();
     let mut probes = autotune::probe_all(&http).await;
     let custom = autotune::probe_custom(&http, custom_sites).await;
     let custom_count = custom.len();

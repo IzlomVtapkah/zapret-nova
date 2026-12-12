@@ -66,12 +66,19 @@ export function StrategiesView({ snap, t, applying, onApply, onToast, onRefresh 
       if (res.error) {
         onToast("err", res.error);
       } else {
+        const video = res.summary.videoOk;
+        const suffix =
+          video === false
+            ? ` · ${t.strategies.videoDead}`
+            : video === true
+              ? ` · ${t.strategies.videoLoaded}`
+              : "";
         onToast(
-          "ok",
+          video === false ? "err" : "ok",
           t.strategies.tested
             .replace("{score}", String(Math.round(res.score)))
             .replace("{ok}", String(ok))
-            .replace("{total}", String(total)),
+            .replace("{total}", String(total)) + suffix,
         );
       }
       await onRefresh();

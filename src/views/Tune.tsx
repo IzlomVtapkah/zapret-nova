@@ -1,11 +1,11 @@
 import type { Dict } from "../i18n";
 import type { Config, Snapshot, TuneReport, TuneResult } from "../types";
 import { Icon } from "../components/Icon";
-import { Spinner, Switch } from "../components/Ui";
+import { Pill, Spinner, Switch } from "../components/Ui";
 
 export type TuneState = {
   running: boolean;
-  phase: "idle" | "baseline" | "testing" | "done";
+  phase: "idle" | "baseline" | "testing" | "confirm" | "done";
   index: number;
   total: number;
   currentId: string | null;
@@ -24,6 +24,25 @@ type Props = {
   onApply: (id: string) => void;
   onPatch: (patch: Partial<Config>) => void;
 };
+
+function groupLabel(group: string, t: Dict): string {
+  switch (group) {
+    case "youtube":
+      return "YouTube";
+    case "video":
+      return t.tune.video;
+    case "discord":
+      return "Discord";
+    case "google":
+      return "Google";
+    case "cloudflare":
+      return "Cloudflare";
+    case "custom":
+      return "★";
+    default:
+      return group;
+  }
+}
 
 function ScoreRow({
   rank,
@@ -57,13 +76,40 @@ function ScoreRow({
           {result.speedKbps != null ? ` · ${Math.round(result.speedKbps)} ${t.common.kbps}` : ""}
           {result.error ? ` · ${result.error}` : ""}
         </div>
+        <div className="probe-groups">
+          {result.summary.groups
+            ?.filter((g) => g.group !== "custom")
+            .map((g) => (
+              <Pill key={g.group} kind={g.ok === g.total ? "ok" : g.ok === 0 ? "err" : "warn"}>
+                {groupLabel(g.group, t)} {g.ok}/{g.total}
+              </Pill>
+            ))}
+          {result.summary.quicOk != null && (
+            <Pill
+              kind={result.summary.quicOk ? "ok" : "warn"}
+              title={
+                result.summary.quicOk
+                  ? "UDP/443 (QUIC) проходит"
+                  : "UDP/443 (QUIC) блокируется — браузер перейдёт на TCP"
+              }
+            >
+              QUIC: {result.summary.quicOk ? t.tune.quicOk : t.tune.quicBlocked}
+            </Pill>
+          )}
+        </div>
       </div>
       <div className="dots">
         {result.probes.map((p) => (
           <i
             key={p.key}
-            className={p.ok ? "ok" : "fail"}
-            title={`${p.host}${p.ms != null ? ` · ${p.ms} ${t.common.ms}` : ""}${p.error ? ` · ${p.error}` : ""}`}
+            className={`${p.ok ? "ok" : p.kind === "quic" ? "warn" : "fail"}${
+              p.kind === "video" ? " wide" : ""
+            }`}
+            title={`${p.kind === "video" ? `${t.tune.video}: ` : p.kind === "quic" ? "QUIC: " : ""}${
+              p.host
+            }${p.ms != null ? ` · ${p.ms} ${t.common.ms}` : ""}${
+              p.bytes != null ? ` · ${Math.round(p.bytes / 1024)} KB` : ""
+            }${p.error ? ` · ${p.error}` : ""}`}
           />
         ))}
       </div>
@@ -89,9 +135,11 @@ export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply, 
   const progress =
     tune.phase === "baseline"
       ? 3
-      : tune.total > 0
-        ? Math.round(((tune.index + (tune.running ? 0.5 : 1)) / tune.total) * 100)
-        : 0;
+      : tune.phase === "confirm"
+        ? 100
+        : tune.total > 0
+          ? Math.round(((tune.index + (tune.running ? 0.5 : 1)) / tune.total) * 100)
+          : 0;
 
   return (
     <>
@@ -162,10 +210,12 @@ export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply, 
                   <span>
                     {tune.phase === "baseline"
                       ? t.tune.baseline
-                      : `${t.tune.testing} ${tune.currentId ?? ""}`}
+                      : tune.phase === "confirm"
+                        ? t.tune.confirm
+                        : `${t.tune.testing} ${tune.currentId ?? ""}`}
                   </span>
                   <span className="uptime">
-                    {tune.phase === "baseline"
+                    {tune.phase === "baseline" || tune.phase === "confirm"
                       ? "…"
                       : `${Math.min(tune.index + 1, tune.total)} ${t.tune.of} ${tune.total}`}
                   </span>
@@ -225,6 +275,11 @@ export function TuneView({ snap, t, tune, applying, onStart, onCancel, onApply, 
               <span className="pill ok" style={{ marginLeft: "auto" }}>
                 {t.tune.bestNote}: {report.best}
               </span>
+            )}
+            {report?.best && report.confirmed != null && (
+              <Pill kind={report.confirmed ? "ok" : "warn"}>
+                {report.confirmed ? t.tune.confirmed : t.tune.unconfirmed}
+              </Pill>
             )}
           </div>
           <div className="list">
