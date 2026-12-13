@@ -63,6 +63,11 @@ export interface Config {
   dohEnabled: boolean;
   ipv6Disabled: boolean;
   tuneCustomOnly: boolean;
+  aiEnabled: boolean;
+  aiProvider: string;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiKey: string;
 }
 
 export interface TgStatus {

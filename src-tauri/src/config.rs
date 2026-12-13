@@ -113,6 +113,13 @@ pub struct Config {
     pub ipv6_disabled: bool,
     /// Probe only the user's own sites during auto-tune.
     pub tune_custom_only: bool,
+
+    /// AI helper: the user's own OpenAI-compatible endpoint and key.
+    pub ai_enabled: bool,
+    pub ai_provider: String,
+    pub ai_base_url: String,
+    pub ai_model: String,
+    pub ai_key: String,
 }
 
 impl Default for Config {
@@ -157,6 +164,11 @@ impl Default for Config {
             doh_enabled: false,
             ipv6_disabled: false,
             tune_custom_only: false,
+            ai_enabled: false,
+            ai_provider: "openrouter".into(),
+            ai_base_url: String::new(),
+            ai_model: "deepseek/deepseek-chat".into(),
+            ai_key: String::new(),
         }
     }
 }

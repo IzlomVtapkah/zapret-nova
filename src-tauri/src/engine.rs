@@ -39,7 +39,7 @@ fn classic_tag(tag: &str) -> bool {
         .is_some_and(|major| major <= 1)
 }
 
-fn release_from(value: &serde_json::Value) -> Option<Release> {
+pub(crate) fn release_from(value: &serde_json::Value) -> Option<Release> {
     let tag = value
         .get("tag_name")
         .and_then(|v| v.as_str())?
@@ -84,7 +84,7 @@ fn release_from(value: &serde_json::Value) -> Option<Release> {
     })
 }
 
-async fn fetch_releases() -> Result<Vec<serde_json::Value>, String> {
+pub(crate) async fn fetch_releases() -> Result<Vec<serde_json::Value>, String> {
     let list: Vec<serde_json::Value> = http()
         .get("https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases?per_page=60")
         .send()

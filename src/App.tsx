@@ -10,6 +10,7 @@ import { StatusView } from "./views/Status";
 import { StrategiesView } from "./views/Strategies";
 import { TuneView, type TuneState } from "./views/Tune";
 import { DiagnosticsView } from "./views/Diagnostics";
+import { AssistantView } from "./views/Assistant";
 import { TelegramView } from "./views/Telegram";
 import { LogsView } from "./views/Logs";
 import { SettingsView } from "./views/Settings";
@@ -20,6 +21,7 @@ type Tab =
   | "strategies"
   | "tune"
   | "diagnostics"
+  | "assistant"
   | "telegram"
   | "logs"
   | "updates"
@@ -570,6 +572,7 @@ export default function App() {
     { id: "strategies", label: t.nav.strategies, icon: "layers", badge: snap.strategies.length },
     { id: "tune", label: t.nav.tune, icon: "wand" },
     { id: "diagnostics", label: t.nav.diagnostics, icon: "stethoscope" },
+    { id: "assistant", label: t.nav.assistant, icon: "wand" },
     { id: "telegram", label: t.nav.telegram, icon: "send" },
     { id: "logs", label: t.nav.logs, icon: "terminal" },
     { id: "updates", label: t.nav.updates, icon: "download" },
@@ -581,6 +584,7 @@ export default function App() {
     strategies: { title: t.strategies.title, sub: t.strategies.subtitle },
     tune: { title: t.tune.title, sub: t.tune.subtitle },
     diagnostics: { title: t.diag.title, sub: t.diag.subtitle },
+    assistant: { title: t.assistant.title, sub: t.assistant.subtitle },
     telegram: { title: t.telegram.title, sub: t.telegram.subtitle },
     logs: { title: t.logs.title, sub: t.logs.subtitle },
     updates: { title: t.center.title, sub: t.center.subtitle },
@@ -756,6 +760,15 @@ export default function App() {
               running={diagRunning}
               onRun={runDiag}
               onToast={toast}
+            />
+          )}
+
+          {tab === "assistant" && (
+            <AssistantView
+              snap={snap}
+              t={t}
+              onToast={toast}
+              onOpenSettings={() => setTab("settings")}
             />
           )}
 

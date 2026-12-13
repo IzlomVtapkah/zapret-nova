@@ -1,10 +1,14 @@
-//! Second-generation engine: `bol-van/zapret2` (`winws2.exe`).
+//! Second-generation engine: Flowseal's zapret2 build (`winws2.exe`).
 //!
-//! Unlike the classic engine there are no `.bat` strategies in the release:
-//! zapret2 ships Lua scripts and a packet manipulator, so the GUI defines its
-//! own profiles using the documented `--lua-desync` primitives. The release zip
-//! is installed into a separate `engine2` folder so both engines can coexist
-//! and the user can switch back at any time.
+//! Flowseal 2.x switched the core to `bol-van/zapret2` and ships the full tree:
+//! `bin/winws2.exe`, `lua/`, `lists/` and tuned `*.bat` profiles that use Lua
+//! desync primitives (`--lua-desync=...`) plus the YouTube `wssize` mode. The
+//! GUI parses those `.bat` files at runtime (see `strategy::parse_bat2`). If a
+//! legacy `bol-van/zapret2` tree without `.bat` is installed, the built-in Rust
+//! profiles are used as a fallback.
+//!
+//! The tree is installed into a separate `engine2` folder so both engines can
+//! coexist and the user can switch back at any time.
 
 use std::io::Read;
 use std::path::Path;
@@ -14,7 +18,17 @@ use crate::engine::Release;
 use crate::paths;
 use crate::strategy::Strategy;
 
-const REPO: &str = "bol-van/zapret2";
+const REPO: &str = "Flowseal/zapret-discord-youtube";
+
+/// Flowseal 2.x tags only: 1.x is the classic `winws.exe` engine.
+fn is_zapret2_tag(tag: &str) -> bool {
+    tag.trim()
+        .trim_start_matches('v')
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 2)
+}
 
 /// Real captured Google QUIC Initial (SNI `www.google.com`). Many providers
 /// (e.g. Russian ISPs) block YouTube/googlevideo by the SNI inside the QUIC
@@ -27,7 +41,7 @@ const QUIC_GOOGLE_BLOB: &[u8] =
 
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent("ZapretNova/0.4 (+https://github.com/bol-van/zapret2)")
+        .user_agent("ZapretNova/0.5 (+https://github.com/Flowseal/zapret-discord-youtube)")
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .unwrap_or_default()
@@ -42,102 +56,70 @@ fn emit_stage(app: Option<&AppHandle>, stage: &str, detail: &str) {
     }
 }
 
-/// Newest zapret2 release that carries the Windows zip.
+/// Newest Flowseal release that is built on zapret2 (2.x).
 pub async fn fetch_latest() -> Result<Release, String> {
-    let value: serde_json::Value = http()
-        .get(format!(
-            "https://api.github.com/repos/{REPO}/releases/latest"
-        ))
-        .send()
-        .await
-        .map_err(|e| format!("Нет связи с GitHub: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Некорректный ответ GitHub: {e}"))?;
-
-    let tag = value
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or("В релизе нет тега")?
-        .trim()
-        .trim_start_matches('v')
-        .to_string();
-
-    let asset = value
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| {
-            arr.iter().find(|a| {
-                a.get("name")
-                    .and_then(|n| n.as_str())
-                    .is_some_and(|n| n.ends_with(".zip") && !n.contains("openwrt"))
-            })
-        })
-        .ok_or("В релизе нет zip-архива")?;
-
-    Ok(Release {
-        version: tag,
-        url: asset
-            .get("browser_download_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
-        size: asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
-        published: value
-            .get("published_at")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
-        notes: value
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .chars()
-            .take(1200)
-            .collect(),
-        digest: asset
-            .get("digest")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
-    })
+    fetch_version(None).await
 }
 
-/// Extracts only the Windows binaries and the top-level Lua scripts.
+/// One specific Flowseal 2.x release, or the newest one when empty.
+pub async fn fetch_version(version: Option<&str>) -> Result<Release, String> {
+    let releases = crate::engine::fetch_releases().await?;
+    let wanted = version.map(str::trim).filter(|v| !v.is_empty());
+    let picked = match wanted {
+        Some(w) => releases.iter().find(|r| {
+            r.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t.trim().trim_start_matches('v') == w.trim_start_matches('v'))
+        }),
+        None => releases.iter().find(|r| {
+            r.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(is_zapret2_tag)
+        }),
+    };
+    picked
+        .and_then(crate::engine::release_from)
+        .ok_or_else(|| match wanted {
+            Some(v) => format!("Релиз zapret2 {v} не найден"),
+            None => "Не найден релиз zapret2 (2.x)".to_string(),
+        })
+}
+
+/// Extracts the whole engine tree into `dest`, dropping the single top-level
+/// folder the upstream zip wraps everything in.
 fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| format!("Повреждён архив: {e}"))?;
+    let mut files = 0usize;
     let mut bin = 0usize;
-    let mut lua = 0usize;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
-        let parts: Vec<&str> = name.split('/').collect();
-        let rel = if parts.len() == 4
-            && parts[1] == "binaries"
-            && parts[2] == "windows-x86_64"
+        let name = entry.name().replace('\\', "/");
+        let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.iter().any(|p| *p == "..") {
+            continue;
+        }
+        // Flowseal zips wrap everything in `<tag>/`; flat archives are kept too.
+        let rel = if parts.len() >= 2
+            && ["bin", "lua", "lists", "utils", "files"].contains(&parts[0])
         {
-            bin += 1;
-            Some(format!("bin/{}", parts[3]))
-        } else if parts.len() == 3 && parts[1] == "lua" && parts[2].ends_with(".lua") {
-            lua += 1;
-            Some(format!("lua/{}", parts[2]))
-        } else if parts.len() == 4
-            && parts[1] == "files"
-            && parts[2] == "fake"
-            && parts[3].ends_with(".bin")
-        {
-            // Real fake payloads (QUIC/TLS/HTTP captures) used by the profiles.
-            Some(format!("files/fake/{}", parts[3]))
+            parts.join("/")
+        } else if parts.len() >= 2 {
+            parts[1..].join("/")
         } else {
-            None
+            parts[0].to_string()
         };
-        let Some(rel) = rel else { continue };
-        let out = dest.join(rel);
+        if rel.is_empty() {
+            continue;
+        }
+        if rel.starts_with("bin/") && rel.ends_with("winws2.exe") {
+            bin += 1;
+        }
+        let out = dest.join(&rel);
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -146,9 +128,10 @@ fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
             .read_to_end(&mut buf)
             .map_err(|e| e.to_string())?;
         std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+        files += 1;
     }
-    if bin == 0 || lua == 0 {
-        return Err("В архиве нет windows-x86_64 или lua".into());
+    if bin == 0 || files == 0 {
+        return Err("В архиве нет bin/winws2.exe".into());
     }
     Ok(())
 }
@@ -202,21 +185,7 @@ pub fn cleanup_stale() {
 
 /// Downloads and installs the Windows build of zapret2 into `engine2`.
 pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result<Release, String> {
-    // zapret2 publishes a single rolling Windows zip, so a pinned older version
-    // cannot be downloaded from the API. Refuse instead of mislabelling files.
-    let release = match version {
-        Some(v) if !v.is_empty() => {
-            let r = fetch_latest().await?;
-            if r.version != v {
-                return Err(format!(
-                    "Доступна только последняя версия zapret2 ({})",
-                    r.version
-                ));
-            }
-            r
-        }
-        _ => fetch_latest().await?,
-    };
+    let release = fetch_version(version.as_deref()).await?;
 
     emit_stage(app, "download", &format!("Скачивание zapret2 {}", release.version));
     let resp = http()
@@ -249,6 +218,19 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
     let _ = std::fs::remove_file(&zip_path);
     extracted?;
 
+    // User lists (domains / ipset exclusions) survive an engine update.
+    let mut user_lists: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(paths::engine2_dir().join("lists")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with("-user.txt") {
+                if let Ok(bytes) = std::fs::read(entry.path()) {
+                    user_lists.push((name, bytes));
+                }
+            }
+        }
+    }
+
     emit_stage(app, "install", "Установка zapret2");
     let staging = paths::data_root().join("engine2.new");
     remove_tree_retry(&staging);
@@ -271,6 +253,18 @@ pub async fn install(app: Option<&AppHandle>, version: Option<String>) -> Result
         return Err(format!("Не удалось установить zapret2: {e}"));
     }
 
+    let lists = engine.join("lists");
+    let _ = std::fs::create_dir_all(&lists);
+    for (name, bytes) in user_lists {
+        let _ = std::fs::write(lists.join(name), bytes);
+    }
+    if !lists.join("list-general-user.txt").exists() {
+        let _ = std::fs::write(lists.join("list-general-user.txt"), "");
+    }
+    if !lists.join("ipset-exclude-user.txt").exists() {
+        let _ = std::fs::write(lists.join("ipset-exclude-user.txt"), "");
+    }
+
     std::fs::write(paths::engine2_version_file(), &release.version)
         .map_err(|e| e.to_string())?;
 
@@ -291,7 +285,7 @@ pub fn ready() -> bool {
     bin.join("winws2.exe").is_file()
         && lua.join("zapret-lib.lua").is_file()
         && lua.join("zapret-antidpi.lua").is_file()
-        && lua.join("zapret-auto.lua").is_file()
+        && (lua.join("blobs.lua").is_file() || lua.join("zapret-auto.lua").is_file())
 }
 
 pub fn driver_ready() -> bool {
@@ -511,6 +505,11 @@ fn desyncs_of(variant: &str) -> Vec<String> {
 pub fn strategies(game_tcp: &str, game_udp: &str) -> Vec<Strategy> {
     if !ready() {
         return Vec::new();
+    }
+    // Flowseal's tuned `.bat` profiles are the primary source now.
+    let flowseal = crate::strategy::scan2(&paths::engine2_dir(), game_tcp, game_udp);
+    if !flowseal.is_empty() {
+        return flowseal;
     }
     let wf = wf_args(game_tcp, game_udp);
     let lua = lua_args();

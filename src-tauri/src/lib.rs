@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod autostart;
 pub mod autotune;
 pub mod config;
@@ -116,7 +117,14 @@ fn strategies_for(cfg: &Config) -> Vec<Strategy> {
         } else {
             (String::new(), String::new())
         };
-        return zapret2::strategies(&game_tcp, &game_udp);
+        let list = zapret2::strategies(&game_tcp, &game_udp);
+        return list
+            .into_iter()
+            .map(|mut s| {
+                s.args = strategy::with_ipset(&s.args, cfg.ipset_enabled);
+                s
+            })
+            .collect();
     }
     if !autotune::engine_ready() {
         return Vec::new();
@@ -864,6 +872,17 @@ async fn driver_remove(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 async fn traces_clear() -> Result<(), String> {
     engine::clear_traces();
     Ok(())
+}
+
+/// Asks the optional AI helper (user's own OpenAI-compatible key).
+#[tauri::command]
+async fn ai_ask(
+    state: State<'_, AppState>,
+    messages: Vec<ai::AiMessage>,
+    context: Option<String>,
+) -> Result<String, String> {
+    let cfg = state.cfg.0.lock().unwrap().clone();
+    ai::ask(&cfg, messages, context).await
 }
 
 #[tauri::command]
@@ -2781,6 +2800,7 @@ pub fn run() {
             engine_remove,
             driver_remove,
             traces_clear,
+            ai_ask,
             run_diagnostics,
             export_diagnostics,
             run_tune,

@@ -204,6 +204,18 @@ export function SettingsView({
     }
   };
 
+  const testAssistant = async () => {
+    setBusyAction("ai");
+    try {
+      await api.aiAsk([{ role: "user", content: t.settings.aiTestPrompt }], null);
+      onToast("ok", t.settings.aiTestOk);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const exportDiag = async () => {
     setBusyAction("diag");
     try {
@@ -1096,6 +1108,79 @@ export function SettingsView({
             </div>
           </>
         )}
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title">
+          <Icon name="wand" size={16} />
+          {t.settings.ai}
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
+            <span className="field-hint" style={{ margin: 0 }}>
+              {t.settings.aiEnable}
+            </span>
+            <Switch
+              on={snap.config.aiEnabled}
+              onChange={(v) => onPatch({ aiEnabled: v })}
+            />
+          </div>
+        </div>
+        <p className="field-hint" style={{ marginBottom: 14 }}>
+          {t.settings.aiHint}
+        </p>
+        <div className="ai-grid">
+          <label className="field">
+            <span className="field-label">{t.settings.aiProvider}</span>
+            <select
+              className="input"
+              value={snap.config.aiProvider}
+              onChange={(e) => onPatch({ aiProvider: e.target.value })}
+            >
+              <option value="openrouter">OpenRouter</option>
+              <option value="openai">OpenAI</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="custom">OpenAI-compatible</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">{t.settings.aiModel}</span>
+            <input
+              className="input"
+              value={snap.config.aiModel}
+              placeholder="deepseek/deepseek-chat"
+              onChange={(e) => onPatch({ aiModel: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">{t.settings.aiBaseUrl}</span>
+            <input
+              className="input"
+              value={snap.config.aiBaseUrl}
+              onChange={(e) => onPatch({ aiBaseUrl: e.target.value })}
+            />
+            <span className="field-hint">{t.settings.aiBaseUrlHint}</span>
+          </label>
+          <label className="field">
+            <span className="field-label">{t.settings.aiKey}</span>
+            <input
+              className="input"
+              type="password"
+              value={snap.config.aiKey}
+              onChange={(e) => onPatch({ aiKey: e.target.value })}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <span className="field-hint">{t.settings.aiKeyHint}</span>
+          </label>
+        </div>
+        <button
+          className="btn sm"
+          style={{ marginTop: 12 }}
+          disabled={!snap.config.aiEnabled || !snap.config.aiKey.trim() || busyAction === "ai"}
+          onClick={testAssistant}
+        >
+          {busyAction === "ai" ? <Spinner /> : <Icon name="check" size={14} />}
+          {t.settings.aiTest}
+        </button>
       </div>
 
       <div className="card">

@@ -33,6 +33,8 @@ export const api = {
   engineRemove: () => invoke<Runtime>("engine_remove"),
   driverRemove: () => invoke<void>("driver_remove"),
   tracesClear: () => invoke<void>("traces_clear"),
+  aiAsk: (messages: Array<{ role: string; content: string }>, context?: string | null) =>
+    invoke<string>("ai_ask", { messages, context: context ?? null }),
   diagnostics: () => invoke<DiagCheck[]>("run_diagnostics"),
   quickCheck: () => invoke<QuickCheck>("quick_check"),
   exportDiagnostics: () => invoke<string>("export_diagnostics"),
