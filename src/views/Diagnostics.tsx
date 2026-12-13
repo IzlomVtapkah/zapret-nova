@@ -67,8 +67,13 @@ function detail(id: string, data: Record<string, any>, t: Dict): string {
       }`;
     case "hosts":
       return data.entries?.length ? data.entries.join(" · ") : t.diag.noIssues;
-    case "lists":
-      return data.missing?.length ? data.missing.join(", ") : `${t.diag.noIssues}`;
+    case "lists": {
+      if (data.missing?.length) return data.missing.join(", ");
+      if (typeof data.ipsetAgeDays === "number") {
+        return t.diag.ipsetAge.replace("{d}", String(data.ipsetAgeDays));
+      }
+      return t.diag.noIssues;
+    }
     default:
       return "";
   }
@@ -116,7 +121,11 @@ function hint(id: string, data: Record<string, any>, t: Dict): string | null {
     case "hosts":
       return data.entries?.length ? t.diag.hints.hosts : null;
     case "lists":
-      return data.missing?.length ? t.diag.hints.lists : null;
+      if (data.missing?.length) return t.diag.hints.lists;
+      if (typeof data.ipsetAgeDays === "number" && data.ipsetAgeDays > 45) {
+        return t.diag.hints.ipsetStale;
+      }
+      return null;
     default:
       return null;
   }

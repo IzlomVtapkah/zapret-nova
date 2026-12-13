@@ -45,6 +45,9 @@ pub struct AppState {
     compact: Mutex<bool>,
     /// Result of the update that was in progress when the app last closed.
     update_note: Mutex<Option<UpdateNote>>,
+    /// Set when the user stops the Telegram proxy on purpose, so the health
+    /// watcher does not immediately start it again.
+    tg_manual_stop: Mutex<bool>,
 }
 
 /// Shown once after a restart that followed an update attempt.
@@ -303,6 +306,16 @@ async fn engine_install(
     state: State<'_, AppState>,
     version: Option<String>,
 ) -> Result<Snapshot, String> {
+    engine_install_impl(app, state, version).await
+}
+
+/// Shared implementation of install and repair: stops the bypass, swaps the
+/// engine tree, then keeps the selected strategy and resumes the bypass.
+async fn engine_install_impl(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: Option<String>,
+) -> Result<Snapshot, String> {
     {
         let mut busy = state.busy.lock().unwrap();
         if busy.is_some() {
@@ -347,6 +360,33 @@ async fn engine_install(
         }
         Err(err) => Err(err),
     }
+}
+
+/// Checks that the selected engine has all the files it needs.
+#[tauri::command]
+async fn engine_verify(state: State<'_, AppState>) -> Result<engine::EngineHealth, String> {
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
+    Ok(engine::health(&engine))
+}
+
+/// Re-downloads the version that is currently installed, replacing a tree that
+/// lost files (antivirus, failed update, partial cleanup).
+#[tauri::command]
+async fn engine_repair(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot, String> {
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
+    let version = if engine == "zapret2" {
+        paths::installed_engine2_version()
+    } else {
+        paths::installed_version()
+    };
+    engine_install_impl(app, state, version).await
+}
+
+/// Refreshes the IPSet list from the upstream repo.
+#[tauri::command]
+async fn ipset_refresh(state: State<'_, AppState>) -> Result<usize, String> {
+    let engine = state.cfg.0.lock().unwrap().engine.clone();
+    engine::refresh_ipset(&engine).await
 }
 
 /// Re-registers the global hotkey according to the current config.
@@ -418,6 +458,10 @@ async fn set_config(
         && tgproxy::status(&cfg).running
     {
         let _ = tgproxy::restart(&cfg).await;
+    }
+    // Turning "run with the app" back on clears an earlier manual stop.
+    if cfg.tg_enabled && !prev.tg_enabled {
+        *state.tg_manual_stop.lock().unwrap() = false;
     }
     if engine_changed {
         let _ = stop_impl(&app).await;
@@ -1534,6 +1578,7 @@ async fn tg_install(app: AppHandle, state: State<'_, AppState>) -> Result<Snapsh
 async fn tg_start(app: AppHandle, state: State<'_, AppState>) -> Result<tgproxy::TgStatus, String> {
     let cfg = state.cfg.0.lock().unwrap().clone();
     let st = tgproxy::start(&cfg).await?;
+    *state.tg_manual_stop.lock().unwrap() = false;
     refresh_tray(&app);
     Ok(st)
 }
@@ -1541,6 +1586,7 @@ async fn tg_start(app: AppHandle, state: State<'_, AppState>) -> Result<tgproxy:
 #[tauri::command]
 async fn tg_stop(app: AppHandle, state: State<'_, AppState>) -> Result<tgproxy::TgStatus, String> {
     tgproxy::stop();
+    *state.tg_manual_stop.lock().unwrap() = true;
     let cfg = state.cfg.0.lock().unwrap().clone();
     refresh_tray(&app);
     Ok(tgproxy::status(&cfg))
@@ -2178,6 +2224,18 @@ async fn update_watch(app: &AppHandle) {
             cfg.engine.clone(),
         )
     };
+    // Keep the IPSet list fresh when the filter is on, independently of
+    // release notifications. Applies on the next engine start.
+    let ipset_stale = {
+        let state = app.state::<AppState>();
+        state.cfg.0.lock().unwrap().ipset_enabled
+            && engine::ipset_age_days(&engine).is_some_and(|days| days >= 30)
+    };
+    if ipset_stale {
+        if let Ok(count) = engine::refresh_ipset(&engine).await {
+            let _ = app.emit("ipset-refreshed", count);
+        }
+    }
     if !enabled {
         return;
     }
@@ -2447,6 +2505,7 @@ pub fn run() {
             network: Mutex::new(netmon::Network::default()),
             compact: Mutex::new(false),
             update_note: Mutex::new(update_note),
+            tg_manual_stop: Mutex::new(false),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2566,6 +2625,55 @@ pub fn run() {
                     }
                     last_action = now;
                     watchdog_step(&watchdog_handle).await;
+                }
+            });
+
+            // Telegram proxy health: bring the component back when it dies on
+            // its own. A manual stop in the UI suppresses this until restart.
+            let tg_health_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                let mut last_err: Option<String> = None;
+                loop {
+                    let state = tg_health_handle.state::<AppState>();
+                    let (cfg, manual, busy) = {
+                        let cfg = state.cfg.0.lock().unwrap().clone();
+                        (
+                            cfg,
+                            *state.tg_manual_stop.lock().unwrap(),
+                            state.busy.lock().unwrap().is_some(),
+                        )
+                    };
+                    let st = if cfg.tg_enabled && !manual && !busy {
+                        Some(tgproxy::status(&cfg))
+                    } else {
+                        None
+                    };
+                    if let Some(st) = st {
+                        if st.installed && !st.running {
+                            match tgproxy::start(&cfg).await {
+                                Ok(_) => {
+                                    last_err = None;
+                                    let _ = tg_health_handle
+                                        .emit("tg-health", serde_json::json!({ "ok": true }));
+                                    let _ = tg_health_handle.emit("runtime-changed", ());
+                                }
+                                Err(err) => {
+                                    // Report each distinct failure once, not every tick.
+                                    if last_err.as_deref() != Some(err.as_str()) {
+                                        let _ = tg_health_handle.emit(
+                                            "tg-health",
+                                            serde_json::json!({ "ok": false, "error": err }),
+                                        );
+                                        last_err = Some(err);
+                                    }
+                                }
+                            }
+                        } else if st.running && last_err.take().is_some() {
+                            let _ = tg_health_handle.emit("runtime-changed", ());
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
                 }
             });
 
@@ -2801,6 +2909,9 @@ pub fn run() {
             driver_remove,
             traces_clear,
             ai_ask,
+            engine_verify,
+            engine_repair,
+            ipset_refresh,
             run_diagnostics,
             export_diagnostics,
             run_tune,

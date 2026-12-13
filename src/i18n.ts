@@ -216,7 +216,10 @@ const ru = {
       connectivity: "Часть сайтов недоступна — включите обход или подберите другую стратегию.",
       hosts: "В hosts есть записи, перенаправляющие сайты. Уберите их вручную.",
       lists: "Не хватает файлов списков — переустановите движок.",
+      ipsetStale:
+        "Список IPSet давно не обновлялся — обновите его в «Настройках» или дождитесь автообновления.",
     },
+    ipsetAge: "IPSet обновлён {d} дн. назад",
     ok: "ок",
     warn: "внимание",
     error: "ошибка",
@@ -354,6 +357,20 @@ const ru = {
     ipv6Hint:
       "Полностью отключает IPv6 в системе. Помогает, если провайдер блокирует по IPv6 в обход фильтров winws.",
     maintenance: "Обслуживание",
+    engineVerify: "Проверить движок",
+    engineVerifyHint:
+      "Сверяет наличие winws, драйвера WinDivert и Lua-скриптов. Если чего-то нет — нажмите «Починить».",
+    engineOk: "Движок в порядке",
+    engineProblems: "Проблемы движка",
+    engineRepair: "Починить",
+    engineRepairHint:
+      "Скачать заново текущую версию движка и восстановить повреждённые файлы?",
+    engineRepairDone: "Движок восстановлен",
+    ipsetList: "Список IPSet",
+    ipsetListHint:
+      "Адреса, которые обход пропускает через фильтр IP. Обновляется автоматически раз в 30 дней.",
+    ipsetRefresh: "Обновить",
+    ipsetDone: "Список IPSet обновлён: {n} адресов",
     killWinws: "Остановить и удалить winws.exe",
     killWinwsHint:
       "Принудительно завершает все процессы winws.exe и удаляет службу Windows. Помогает, если обход завис или не выключается.",
@@ -579,6 +596,8 @@ const ru = {
     tgStarted: "Telegram-прокси запущен",
     tgStopped: "Telegram-прокси остановлен",
     tgInstalled: "Компонент установлен",
+    tgRestarted: "Telegram-прокси перезапущен автоматически",
+    ipsetRefreshed: "Список IPSet обновлён автоматически",
     secretRegenerated: "Секрет обновлён",
   },
   footer: {
@@ -803,7 +822,10 @@ const en: Dict = {
       connectivity: "Some sites are unreachable — enable the bypass or tune another strategy.",
       hosts: "hosts contains entries redirecting sites. Remove them manually.",
       lists: "List files are missing — reinstall the engine.",
+      ipsetStale:
+        "The IPSet list is very old — refresh it in Settings or wait for the automatic update.",
     },
+    ipsetAge: "IPSet updated {d} d ago",
     ok: "ok",
     warn: "warning",
     error: "error",
@@ -941,6 +963,20 @@ const en: Dict = {
     ipv6Hint:
       "Disables IPv6 system-wide. Helps when your ISP blocks over IPv6, bypassing the winws filters.",
     maintenance: "Maintenance",
+    engineVerify: "Check engine",
+    engineVerifyHint:
+      "Verifies winws, the WinDivert driver and the Lua scripts. If something is missing, press Repair.",
+    engineOk: "Engine is healthy",
+    engineProblems: "Engine problems",
+    engineRepair: "Repair",
+    engineRepairHint:
+      "Download the currently installed engine version again to restore damaged files?",
+    engineRepairDone: "Engine repaired",
+    ipsetList: "IPSet list",
+    ipsetListHint:
+      "Addresses routed through the IP filter. Refreshed automatically every 30 days.",
+    ipsetRefresh: "Refresh",
+    ipsetDone: "IPSet list updated: {n} addresses",
     killWinws: "Stop and remove winws.exe",
     killWinwsHint:
       "Force-terminates every winws.exe process and removes the Windows service. Helps when the bypass hangs or won't stop.",
@@ -1165,6 +1201,8 @@ const en: Dict = {
     tgStarted: "Telegram proxy started",
     tgStopped: "Telegram proxy stopped",
     tgInstalled: "Component installed",
+    tgRestarted: "Telegram proxy restarted automatically",
+    ipsetRefreshed: "IPSet list updated automatically",
     secretRegenerated: "Secret updated",
   },
   footer: {

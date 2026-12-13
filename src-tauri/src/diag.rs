@@ -540,6 +540,8 @@ pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
 
     // 9. Lists (classic) or Lua scripts (zapret2)
     let mut missing: Vec<String> = Vec::new();
+    // How stale the IPSet list is. Refreshed automatically by the app after 30 days.
+    let ipset_age = crate::engine::ipset_age_days(if selected2 { "zapret2" } else { "zapret" });
     if selected2 {
         for name in [
             "zapret-lib.lua",
@@ -565,8 +567,15 @@ pub async fn run_all(custom_sites: &[String], engine: &str) -> Vec<Check> {
     }
     checks.push(check(
         "lists",
-        if missing.is_empty() { "ok" } else { "warn" },
-        serde_json::json!({ "missing": missing }),
+        if missing.is_empty() && ipset_age.map_or(true, |d| d <= 45) {
+            "ok"
+        } else {
+            "warn"
+        },
+        serde_json::json!({
+            "missing": missing,
+            "ipsetAgeDays": ipset_age,
+        }),
     ));
 
     // 11. Install path quirks: non-ASCII breaks winws, OneDrive breaks files

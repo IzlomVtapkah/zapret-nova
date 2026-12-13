@@ -245,6 +245,21 @@ export default function App() {
         }),
       );
       unlisteners.push(
+        await listen<{ ok: boolean; error?: string }>("tg-health", (ev) => {
+          if (ev.payload.ok) {
+            toast("ok", t.toasts.tgRestarted);
+          } else if (ev.payload.error) {
+            toast("err", ev.payload.error);
+          }
+          refresh();
+        }),
+      );
+      unlisteners.push(
+        await listen<number>("ipset-refreshed", () => {
+          toast("ok", t.toasts.ipsetRefreshed);
+        }),
+      );
+      unlisteners.push(
         await listen("host-lost", () => {
           setHostLost(true);
         }),

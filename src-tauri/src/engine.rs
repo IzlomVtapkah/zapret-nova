@@ -206,6 +206,134 @@ pub fn driver_ready() -> bool {
     paths::engine_bin().join("WinDivert64.sys").is_file()
 }
 
+/// Directory with the domain / IPSet lists of the selected engine.
+pub fn lists_for(engine: &str) -> PathBuf {
+    if engine == "zapret2" {
+        paths::engine2_dir().join("lists")
+    } else {
+        paths::engine_lists()
+    }
+}
+
+/// Upstream keeps the live IPSet list in `.service/` and rebuilds it regularly.
+pub const IPSET_URL: &str =
+    "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt";
+
+/// Age of `ipset-all.txt` in whole days.
+pub fn ipset_age_days(engine: &str) -> Option<u64> {
+    let meta = std::fs::metadata(lists_for(engine).join("ipset-all.txt")).ok()?;
+    let modified = meta.modified().ok()?;
+    let age = std::time::SystemTime::now().duration_since(modified).ok()?;
+    Some(age.as_secs() / 86_400)
+}
+
+/// Downloads the current upstream IPSet list and atomically replaces the local
+/// one, keeping the previous copy as `ipset-all.txt.backup`. Returns the number
+/// of addresses written.
+pub async fn refresh_ipset(engine: &str) -> Result<usize, String> {
+    let resp = http()
+        .get(IPSET_URL)
+        .send()
+        .await
+        .map_err(|e| format!("Нет связи с GitHub: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub вернул код {}", resp.status()));
+    }
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Ошибка загрузки списка: {e}"))?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    // A real list is a few thousand CIDR blocks; anything tiny is an error page.
+    if lines.len() < 100 || !lines.iter().all(|l| l.contains('/')) {
+        return Err("Список IPSet выглядит повреждённым".into());
+    }
+
+    let dir = lists_for(engine);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join("ipset-all.txt");
+    if target.is_file() {
+        let _ = std::fs::copy(&target, dir.join("ipset-all.txt.backup"));
+    }
+    let tmp = dir.join("ipset-all.txt.tmp");
+    std::fs::write(&tmp, format!("{}\n", lines.join("\n"))).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    Ok(lines.len())
+}
+
+/// Result of the engine integrity check shown in Settings / Diagnostics.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineHealth {
+    pub engine: String,
+    pub installed: bool,
+    pub version: Option<String>,
+    /// Human-readable list of missing or empty files.
+    pub problems: Vec<String>,
+}
+
+/// Verifies that the selected engine tree is complete and usable.
+pub fn health(engine: &str) -> EngineHealth {
+    let (root, exe) = if engine == "zapret2" {
+        (paths::engine2_dir(), "winws2.exe")
+    } else {
+        (paths::engine_dir(), "winws.exe")
+    };
+    let nonempty = |p: &Path| std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false);
+    let mut problems = Vec::new();
+
+    if !root.is_dir() {
+        problems.push("Движок не установлен".to_string());
+    } else {
+        let bin = root.join("bin");
+        for name in [exe, "WinDivert64.sys", "WinDivert.dll"] {
+            if !nonempty(&bin.join(name)) {
+                problems.push(format!("Нет или пуст bin/{name}"));
+            }
+        }
+        if engine == "zapret2" {
+            let lua = root.join("lua");
+            for name in ["zapret-lib.lua", "zapret-antidpi.lua"] {
+                if !nonempty(&lua.join(name)) {
+                    problems.push(format!("Нет или пуст lua/{name}"));
+                }
+            }
+            if !nonempty(&lua.join("blobs.lua")) && !nonempty(&lua.join("zapret-auto.lua")) {
+                problems.push("Нет lua/blobs.lua".to_string());
+            }
+        }
+        if !nonempty(&root.join("lists").join("list-general.txt")) {
+            problems.push("Пуст lists/list-general.txt".to_string());
+        }
+        let has_bat = std::fs::read_dir(&root).ok().is_some_and(|dir| {
+            dir.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("bat"))
+            })
+        });
+        if !has_bat {
+            problems.push("Нет файлов стратегий .bat".to_string());
+        }
+    }
+
+    EngineHealth {
+        engine: engine.to_string(),
+        installed: problems.is_empty(),
+        version: if engine == "zapret2" {
+            paths::installed_engine2_version()
+        } else {
+            paths::installed_version()
+        },
+        problems,
+    }
+}
+
 pub fn ensure_user_lists() {
     let lists = paths::engine_lists();
     let _ = std::fs::create_dir_all(&lists);

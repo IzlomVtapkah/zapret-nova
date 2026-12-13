@@ -216,6 +216,47 @@ export function SettingsView({
     }
   };
 
+  const verifyEngine = async () => {
+    setBusyAction("verify");
+    try {
+      const health = await api.engineVerify();
+      if (health.problems.length) {
+        onToast("err", `${t.settings.engineProblems}: ${health.problems.join("; ")}`);
+      } else {
+        onToast("ok", t.settings.engineOk);
+      }
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const repairEngine = async () => {
+    if (!window.confirm(t.settings.engineRepairHint)) return;
+    setBusyAction("repair");
+    try {
+      await api.engineRepair();
+      onToast("ok", t.settings.engineRepairDone);
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const refreshIpset = async () => {
+    setBusyAction("ipset");
+    try {
+      const count = await api.ipsetRefresh();
+      onToast("ok", t.settings.ipsetDone.replace("{n}", String(count)));
+    } catch (e) {
+      onToast("err", String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const exportDiag = async () => {
     setBusyAction("diag");
     try {
@@ -961,6 +1002,44 @@ export function SettingsView({
           <button className="btn sm danger" onClick={killWinws} disabled={killing}>
             {killing ? <Spinner /> : <Icon name="stop" size={14} />}
             {t.settings.killWinws}
+          </button>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.engineVerify}</b>
+            <p>{t.settings.engineVerifyHint}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              className="btn sm"
+              onClick={verifyEngine}
+              disabled={busyAction === "verify"}
+            >
+              {busyAction === "verify" ? <Spinner /> : <Icon name="check" size={14} />}
+              {t.settings.engineVerify}
+            </button>
+            <button
+              className="btn sm"
+              onClick={repairEngine}
+              disabled={busyAction === "repair"}
+            >
+              {busyAction === "repair" ? <Spinner /> : <Icon name="refresh" size={14} />}
+              {t.settings.engineRepair}
+            </button>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div className="setting-text">
+            <b>{t.settings.ipsetList}</b>
+            <p>{t.settings.ipsetListHint}</p>
+          </div>
+          <button
+            className="btn sm"
+            onClick={refreshIpset}
+            disabled={busyAction === "ipset"}
+          >
+            {busyAction === "ipset" ? <Spinner /> : <Icon name="refresh" size={14} />}
+            {t.settings.ipsetRefresh}
           </button>
         </div>
         <div className="setting-row">

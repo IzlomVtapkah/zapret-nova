@@ -97,6 +97,13 @@ export interface EngineInfo {
   path: string;
 }
 
+export interface EngineHealth {
+  engine: string;
+  installed: boolean;
+  version: string | null;
+  problems: string[];
+}
+
 export interface Strategy {
   id: string;
   name: string;

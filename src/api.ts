@@ -5,6 +5,7 @@ import type {
   CleanResult,
   Config,
   DiagCheck,
+  EngineHealth,
   Network,
   QuickCheck,
   Release,
@@ -22,6 +23,9 @@ export const api = {
   engineCheck: () => invoke<Release>("engine_check"),
   engineInstall: (version: string | null) =>
     invoke<Snapshot>("engine_install", { version }),
+  engineVerify: () => invoke<EngineHealth>("engine_verify"),
+  engineRepair: () => invoke<Snapshot>("engine_repair"),
+  ipsetRefresh: () => invoke<number>("ipset_refresh"),
   setConfig: (patch: Partial<Config>) => invoke<Config>("set_config", { patch }),
   start: (id: string, mode: string) => invoke<Runtime>("start_bypass", { id, mode }),
   applySafe: (id: string, mode: string, checkSecs?: number) =>
