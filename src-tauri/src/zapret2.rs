@@ -18,8 +18,6 @@ use crate::engine::Release;
 use crate::paths;
 use crate::strategy::Strategy;
 
-const REPO: &str = "Flowseal/zapret-discord-youtube";
-
 /// Flowseal 2.x tags only: 1.x is the classic `winws.exe` engine.
 fn is_zapret2_tag(tag: &str) -> bool {
     tag.trim()

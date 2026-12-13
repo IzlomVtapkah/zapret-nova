@@ -190,6 +190,9 @@ fn substitute2(
         .replace("%LUA%", &lua)
         .replace("%YoutubeWSOptions%", &ws_options)
         .replace("%YoutubeWSProfile%", &ws_profile)
+        // `service.bat` resolves these from `bin`, but our service runs with
+        // the System32 working directory, so make them absolute.
+        .replace("@\"..\\lua\\", &format!("@\"{lua}"))
 }
 
 fn analyze2(args: &str) -> (Vec<String>, Vec<String>) {
@@ -425,6 +428,7 @@ set "LUA=%~dp0lua\"
 start "zapret: %~n0" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% --wf-udp-out=443,%GameFilterUDP% ^
 --lua-init=@"%LUA%blobs.lua" ^
 --template=i ^
+%YoutubeWSOptions% ^
 --ipset-exclude="%LISTS%ipset-exclude.txt" --new ^
 %YoutubeWSProfile% ^
 --name="Youtube" --filter-tcp=443 --hostlist="%LISTS%list-google.txt" ^
@@ -440,6 +444,8 @@ start "zapret: %~n0" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% 
         assert!(args.contains(r#"--lua-init=@"C:\ZapretNova\engine2\lua\blobs.lua""#));
         assert!(args.contains("--name=GooglevideoWS"));
         assert!(args.contains("--lua-desync=wssize_first_retry"));
+        assert!(args.contains(r#"--lua-init=@"C:\ZapretNova\engine2\lua\wssize-compensate.lua""#));
+        assert!(!args.contains(r#"@"..\lua"#));
         assert!(desyncs.iter().any(|d| d == "multisplit"));
         assert!(features.iter().any(|f| f == "wssize"));
     }
