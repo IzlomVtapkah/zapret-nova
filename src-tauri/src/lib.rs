@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WindowEvent};
 use tauri::Listener;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
+use log::{debug, info, warn, error};
 
 use autotune::TuneReport;
 use config::{Config, SERVICE_NAME};
@@ -501,14 +502,18 @@ fn bump_stats(app: &AppHandle, f: impl FnOnce(&mut config::Stats)) {
 async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime, String> {
     let state = app.state::<AppState>();
     let cfg = { state.cfg.0.lock().unwrap().clone() };
+    info!("Starting bypass with strategy={}, mode={}, engine={}", id, mode, cfg.engine);
+    
     // A missing WinDivert driver (removed by a cleaner or antivirus, or left
     // behind by a half-finished engine update) makes the engine die with
     // "cannot find the file specified". Re-fetch it instead of failing with a
     // cryptic log line.
     if !engine_ready_for(&cfg.engine) || !driver_ready_for(&cfg.engine) {
         let detail = if engine_ready_for(&cfg.engine) {
+            warn!("WinDivert driver missing, reinstalling...");
             "Восстановление драйвера WinDivert"
         } else {
+            warn!("Engine not ready, reinstalling...");
             "Установка движка"
         };
         let _ = app.emit(
@@ -517,7 +522,10 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
         );
         install_engine(app, &cfg.engine, None)
             .await
-            .map_err(|e| format!("Не удалось восстановить движок: {e}"))?;
+            .map_err(|e| {
+                error!("Engine repair failed: {}", e);
+                format!("Не удалось восстановить движок: {e}")
+            })?;
     }
     let (exe, cwd) = autotune::winws_paths(&cfg.engine)
         .ok_or("Движок не установлен — скачайте его")?;
@@ -527,6 +535,7 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
         .find(|s| s.id == id)
         .cloned()
         .ok_or("Стратегия не найдена")?;
+    debug!("Selected strategy: {} ({})", chosen.name, chosen.id);
 
     let client = host::ensure(app).await?;
     *state.host.lock().await = Some(client.clone());
@@ -588,6 +597,7 @@ async fn start_impl(app: &AppHandle, id: String, mode: String) -> Result<Runtime
 async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
     let state = app.state::<AppState>();
     let was_running = runtime_now(&state).await.running;
+    info!("Stopping bypass (was_running={})", was_running);
 
     // A helper from an earlier session may be gone while its winws.exe still
     // runs. Asking for elevation is then the only way to stop an elevated
@@ -603,6 +613,7 @@ async fn stop_impl(app: &AppHandle) -> Result<Runtime, String> {
                 client = Some(fresh);
             }
             Err(e) => {
+                error!("Failed to elevate for stop: {}", e);
                 return Err(format!(
                     "Нужны права администратора, чтобы остановить обход: {e}"
                 ))
@@ -2462,7 +2473,15 @@ pub fn selftest() {
 }
 
 pub fn run() {
+    info!(
+        "Zapret Nova {} starting on {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS
+    );
+
     let mut cfg = config::load();
+    info!("Config loaded: engine={}, locale={}", cfg.engine, cfg.locale);
+    
     engine::cleanup_stale();
     zapret2::cleanup_stale();
     engine::ensure_user_lists();

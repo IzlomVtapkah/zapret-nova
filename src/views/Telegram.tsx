@@ -122,10 +122,14 @@ export function TelegramView({ snap, t, onPatch, onToast, onRefresh }: Props) {
   const savePort = () => {
     const port = parseInt(portDraft, 10);
     if (!port || port < 1024 || port > 65535) {
+      onToast("err", `Порт должен быть между 1024 и 65535`);
       setPortDraft(String(snap.config.tgPort));
       return;
     }
-    if (port !== snap.config.tgPort) onPatch({ tgPort: port });
+    if (port !== snap.config.tgPort) {
+      onPatch({ tgPort: port });
+      onToast("ok", `Порт изменён на ${port}`);
+    }
   };
 
   const statusPill = tg.running ? (
@@ -182,7 +186,7 @@ export function TelegramView({ snap, t, onPatch, onToast, onRefresh }: Props) {
           <div className="setting-text">
             <b>{t.telegram.openFolder}</b>
           </div>
-          <button className="btn sm" onClick={() => api.openFolder("tgproxy")}>
+          <button className="btn sm" onClick={() => api.openFolder("tgproxy").catch((e) => onToast("err", String(e)))}>
             <Icon name="folder" size={14} />
             {t.common.open}
           </button>

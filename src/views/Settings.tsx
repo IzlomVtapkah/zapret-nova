@@ -868,14 +868,16 @@ export function SettingsView({
           <div style={{ display: "flex", gap: 8 }}>
             <button
               className="btn sm"
-              onClick={() =>
-                api.openFolder(snap.config.engine === "zapret2" ? "engine2" : "engine")
-              }
+              onClick={() => {
+                api
+                  .openFolder(snap.config.engine === "zapret2" ? "engine2" : "engine")
+                  .catch((e) => onToast("err", String(e)));
+              }}
             >
               <Icon name="folder" size={14} />
               {t.common.open}
             </button>
-            <button className="btn sm" onClick={() => api.openFolder("logs")}>
+            <button className="btn sm" onClick={() => api.openFolder("logs").catch((e) => onToast("err", String(e)))}>
               <Icon name="terminal" size={14} />
               {t.settings.logFolder}
             </button>
@@ -954,7 +956,10 @@ export function SettingsView({
               <button
                 className="btn sm"
                 onClick={() =>
-                  api.readList(kind).then((text) => setDraft(text)).catch(() => void 0)
+                  api
+                    .readList(kind)
+                    .then((text) => setDraft(text))
+                    .catch((e) => onToast("err", String(e)))
                 }
               >
                 {t.common.refresh}
@@ -1234,7 +1239,15 @@ export function SettingsView({
             <input
               className="input"
               value={snap.config.aiBaseUrl}
-              onChange={(e) => onPatch({ aiBaseUrl: e.target.value })}
+              placeholder="https://api.openai.com/v1"
+              onChange={(e) => {
+                const url = e.target.value.trim();
+                if (url && !url.match(/^https?:\/\//)) {
+                  onToast("err", "URL должен начинаться с http:// или https://");
+                  return;
+                }
+                onPatch({ aiBaseUrl: url });
+              }}
             />
             <span className="field-hint">{t.settings.aiBaseUrlHint}</span>
           </label>
@@ -1247,8 +1260,19 @@ export function SettingsView({
               onChange={(e) => onPatch({ aiKey: e.target.value })}
               autoComplete="off"
               spellCheck={false}
+              style={{
+                borderColor:
+                  snap.config.aiEnabled && !snap.config.aiKey.trim()
+                    ? "var(--err)"
+                    : undefined,
+              }}
             />
-            <span className="field-hint">{t.settings.aiKeyHint}</span>
+            {snap.config.aiEnabled && !snap.config.aiKey.trim() && (
+              <span style={{ color: "var(--err)", fontSize: 12 }}>{t.settings.aiKey} обязателен</span>
+            )}
+            {!snap.config.aiEnabled && (
+              <span className="field-hint">{t.settings.aiKeyHint}</span>
+            )}
           </label>
         </div>
         <button

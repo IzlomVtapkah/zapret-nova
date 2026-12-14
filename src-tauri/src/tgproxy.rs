@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
+use log::info;
 
 use crate::config::{valid_secret, Config};
 use crate::paths;
@@ -339,6 +340,7 @@ fn write_config(cfg: &Config) -> Result<(), String> {
 }
 
 pub fn stop() {
+    info!("Stopping Telegram proxy");
     if let Some(mut child) = CHILD.lock().unwrap().take() {
         let _ = child.kill();
         let _ = child.wait();

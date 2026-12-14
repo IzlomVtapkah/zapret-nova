@@ -129,7 +129,7 @@ export function StrategiesView({ snap, t, applying, onApply, onToast, onRefresh 
             {importing ? <Spinner /> : <Icon name="download" size={14} />}
             {t.strategies.importBat}
           </button>
-          <button className="btn sm" onClick={() => api.openFolder("strategies")}>
+          <button className="btn sm" onClick={() => api.openFolder("strategies").catch((e) => onToast("err", String(e)))}>
             <Icon name="folder" size={14} />
             {t.strategies.openFolder}
           </button>
